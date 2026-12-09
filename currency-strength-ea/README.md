@@ -98,6 +98,50 @@ currency-strength-ea/
 pytest tests/ -v
 ```
 
+## Dashboard ao vivo para scalping (`scripts/live_dashboard.py`)
+
+Painel local, atualizado a cada ~2 s, com o contexto de mercado para decidir um scalp. Não dá
+sinal de compra/venda: nada nele foi validado como edge (ver veredicto da Fase 4). Ele mostra o
+estado do mercado e registra esse estado quando você entra num trade, para medir depois o que
+funciona.
+
+**Rodar (Windows, terminal MT5 aberto e logado):**
+
+```
+set MT5_SYMBOL_SUFFIX=m
+python -m scripts.live_dashboard --symbols EURUSD,GBPUSD,USDJPY,AUDJPY,XAUUSD
+```
+
+Abra `http://127.0.0.1:8765`. Para ativos de bolsa numa corretora brasileira, passe os nomes exatos
+com `--raw-symbols WIN$N,WDO$N` (eles não recebem o sufixo). Se a corretora não estiver em UTC+0 e
+o mercado estiver fechado na hora de abrir o painel, defina `MT5_SERVER_UTC_OFFSET` (ex.: `2`).
+
+**Ver a tela sem MT5 (qualquer SO), com dado SINTÉTICO:** `python -m scripts.live_dashboard --demo`.
+A tela mostra uma faixa amarela "DEMO" o tempo todo.
+
+| Bloco | O que mostra | De onde vem |
+|---|---|---|
+| Sessões e janelas | Tóquio, Londres, NY, B3: aberta/fechada e contagem; próximos horários (abertura de Londres, dados dos EUA 08:30 ET, abertura NYSE, fix de Londres 16h, rollover) | `src/live_clock.py`, com horário de verão de Londres e NY |
+| Δ 24h / dia FX | variação nas últimas 24h corridas e desde as 17h de NY | M1 |
+| Exaustão 24h | percentil do \|Δ24h\| atual no histórico do próprio ativo (~5 meses de H1) e z-score | H1 |
+| Faixa 24h | posição do preço entre a mínima e a máxima de 24h | M1 |
+| Polaridade VWAP | lado do preço frente ao VWAP 24h e há quanto tempo; cruzamento recente vira alerta | M1 |
+| Vol. relativo | tick volume dos últimos 15 min ÷ mediana do mesmo horário nos 20 dias anteriores | M5 |
+| Fluxo 5 min | **REAL** (agressão comprador/vendedor e lotes grandes acima do p99) quando o feed traz negócios, ex.: B3; **PROXY** (ticks de cotação subindo vs caindo) em FX/CFD | ticks |
+| Spread, ATR, acerto mín. 1:1 | custo atual em pips e em % do ATR M5; taxa de acerto necessária para empatar com stop = alvo = 1 ATR | tick + M5 |
+| Força das moedas | média dos retornos sinalizados dos 28 pares (Método A), 24h e dia FX | M5 dos 28 pares |
+| Calculadora de lote | lote para um risco em dinheiro e um stop em pips, arredondado para baixo | `symbol_info` |
+| Diário | botões "registrar compra/venda" gravam o snapshot do ativo na tabela `live_journal` do SQLite local | `data/currency_strength.db` |
+
+**Limites que a tela deixa explícitos:** em FX não existe volume financeiro centralizado nem fluxo
+de grandes players visível. O MT5 entrega tick volume (atividade de cotação), e o fluxo vira proxy.
+Fluxo de agressão de verdade só existe em ativos de bolsa (B3, futuros) cujo feed traz os negócios.
+
+Arquitetura: `src/live_source.py` (MT5 real ou demo) → `src/live_engine.py` (monta o snapshot;
+parte pesada a cada 60 s) → `src/live_metrics.py` (funções puras, testadas) →
+`scripts/live_dashboard.py` (servidor HTTP da biblioteca padrão, Server-Sent Events, só em
+127.0.0.1) → `dashboard/index.html` (página sem dependências externas).
+
 ## Decisões de design tomadas nesta fase
 
 - **Convenção base/quote dos 28 pares**: ordem de precedência de mercado
