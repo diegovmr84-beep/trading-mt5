@@ -1,15 +1,16 @@
 """Dashboard ao vivo para scalping: servidor local (http://127.0.0.1:8765).
 
-Uso (Windows, terminal MT5 aberto e logado):
+Uso:
 
-    set MT5_SYMBOL_SUFFIX=m
-    python -m scripts.live_dashboard --symbols EURUSD,GBPUSD,USDJPY,XAUUSD
+    python -m scripts.live_dashboard                   # MT5 aberto (Windows): todos os ativos
+    python -m scripts.live_dashboard --source exness   # Trader API: ouro, petróleo, BTC + conta
+    python -m scripts.live_dashboard --demo            # dado SINTÉTICO, só para ver a tela
 
-Sem MT5 (qualquer SO), para ver a tela com dado SINTÉTICO:
+Ativos padrão: USTEC, US500, US30, JP225, XAUUSD, BTCUSD, USOIL, UKOIL (o
+nome na corretora, com ou sem sufixo "m", é descoberto sozinho). O BTC ganha
+fluxo real (agressão, baleias, funding, open interest) da OKX, dado público.
 
-    python -m scripts.live_dashboard --demo
-
-Só depende da biblioteca padrão + numpy/pandas (já no requirements). Escuta
+Depende de numpy/pandas/requests; a fonte Exness também de cryptography e websocket-client. Escuta
 só em 127.0.0.1 por padrão: o dashboard não fica exposto na rede.
 
 Endpoints:
@@ -38,10 +39,10 @@ sys.path.insert(0, str(ROOT))
 
 import config  # noqa: E402
 from src.live_engine import Engine  # noqa: E402
-from src.live_source import DEMO_INDEX, DemoSource, MT5Source  # noqa: E402
+from src.live_assets import DEFAULT_WATCHLIST  # noqa: E402
+from src.live_source import DemoSource, ExnessSource, MT5Source  # noqa: E402
 
 PAGE = ROOT / "dashboard" / "index.html"
-DEFAULT_SYMBOLS = "EURUSD,GBPUSD,USDJPY,AUDJPY,GBPJPY,EURJPY,AUDUSD,USDCAD,XAUUSD"
 
 JOURNAL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_journal (
@@ -146,10 +147,10 @@ def make_handler(state: State, db_path: str):
                 if row is None:
                     raise ValueError(f"símbolo fora do snapshot: {symbol}")
                 market = {
-                    "row": {k: v for k, v in row.items() if k not in ("spark", "hourly_profile")},
+                    "row": {k: v for k, v in row.items() if k not in ("spark", "hourly_profile", "cvd_30m")},
                     "alerts": [a for a in snap.get("alerts", []) if a.get("symbol") in (None, symbol)],
                     "clock": snap.get("clock"),
-                    "strength": snap.get("strength"),
+                    "account_day": (snap.get("account") or {}).get("day"),
                 }
                 conn = journal_conn(db_path)
                 with conn:
@@ -178,38 +179,70 @@ def run_loop(engine: Engine, state: State, interval: float) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--demo", action="store_true", help="dado sintético, sem MT5 (só para ver a tela)")
-    ap.add_argument("--symbols", default=os.environ.get("LIVE_SYMBOLS", DEFAULT_SYMBOLS), help="lista separada por vírgula, SEM sufixo (o sufixo vem de MT5_SYMBOL_SUFFIX)")
-    ap.add_argument("--raw-symbols", default="", help="símbolos usados exatamente como escritos (ex.: WIN$N,WDO$N numa corretora da B3)")
+    ap.add_argument("--source", choices=["mt5", "exness", "demo"], default=os.environ.get("LIVE_SOURCE", "mt5"),
+                    help="mt5: terminal aberto (todos os ativos). exness: Trader API (ouro, petróleo, BTC; sem índices). demo: sintético")
+    ap.add_argument("--demo", action="store_true", help="atalho para --source demo")
+    ap.add_argument("--assets", default=os.environ.get("LIVE_ASSETS", ",".join(DEFAULT_WATCHLIST)),
+                    help="ativos separados por vírgula, SEM sufixo (o nome na corretora é descoberto sozinho)")
+    ap.add_argument("--no-okx", action="store_true", help="não buscar o fluxo real do BTC na OKX")
+    ap.add_argument("--daily-loss", type=float, default=float(os.environ.get("LIVE_DAILY_LOSS", "0") or 0),
+                    help="limite de perda do dia, na moeda da conta (0 = sem limite)")
+    ap.add_argument("--max-trades", type=int, default=int(os.environ.get("LIVE_MAX_TRADES", "0") or 0), help="máximo de trades por dia (0 = sem limite)")
+    ap.add_argument("--account-day-tz", default=os.environ.get("LIVE_ACCOUNT_DAY_TZ", "BRT"), choices=["BRT", "UTC", "NY", "LON", "TKY"],
+                    help="fuso em que o 'dia' da conta começa à meia-noite (padrão: Brasília)")
     ap.add_argument("--interval", type=float, default=2.0, help="segundos entre atualizações")
-    ap.add_argument("--slow-every", type=float, default=60.0, help="segundos entre recálculos pesados (volume relativo, exaustão, força)")
+    ap.add_argument("--slow-every", type=float, default=60.0, help="segundos entre recálculos pesados")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
-
-    suffix = "" if args.demo else config.MT5_SYMBOL_SUFFIX
-    symbols = [s.strip().upper() + suffix for s in args.symbols.split(",") if s.strip()]
-    symbols += [s.strip() for s in args.raw_symbols.split(",") if s.strip()]
+    source = "demo" if args.demo else args.source
+    keys = [k.strip().upper() for k in args.assets.split(",") if k.strip()]
 
     state = State()
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state, config.DB_PATH))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://{args.host}:{args.port}"
 
-    if args.demo:
-        symbols = [s for s in symbols if s != "XAUUSD"] + [DEMO_INDEX]
-        engine = Engine(DemoSource(), symbols, suffix="", slow_every_s=args.slow_every)
-        print(f"[DEMO] dados SINTÉTICOS — não use para operar. Dashboard em {url}")
+    crypto = None
+    if not args.no_okx and "BTCUSD" in keys and source != "demo":
+        from src.crypto_flow import OKXFlow
+
+        crypto = OKXFlow()
+        crypto.start()
+    opts = dict(slow_every_s=args.slow_every, crypto_flow=crypto, daily_loss_limit=args.daily_loss or None,
+                max_trades=args.max_trades or None, account_day_tz=args.account_day_tz)
+
+    def report(engine: Engine) -> None:
+        if engine.missing:
+            print(f"Aviso: não encontrados nesta fonte: {', '.join(engine.missing)}")
+        print("Ativos: " + ", ".join(f"{k}={s}" for k, s in engine.watch))
+        print(f"Dashboard em {url}")
+
+    if source == "demo":
+        engine = Engine(DemoSource(), keys, **opts)
+        print("[DEMO] dados SINTÉTICOS — não use para operar.")
+        report(engine)
+        run_loop(engine, state, args.interval)
+        return
+
+    if source == "exness":
+        from src.exness_api import ExnessClient
+
+        client = ExnessClient.from_env(cache_dir=os.path.dirname(config.DB_PATH))
+        engine = Engine(ExnessSource(client), keys, **opts)
+        no_api = [k for k in engine.missing if k in ("USTEC", "US30", "US500", "JP225")]
+        if no_api:
+            print(f"A Trader API da Exness não cobre índices ({', '.join(no_api)}): para eles use --source mt5.")
+        report(engine)
         run_loop(engine, state, args.interval)
         return
 
     from src.mt5_connector import connect
 
     with connect() as mt5:
-        engine = Engine(MT5Source(mt5), symbols, suffix=suffix, slow_every_s=args.slow_every)
-        if engine.missing:
-            print(f"Aviso: símbolos não encontrados na corretora: {', '.join(engine.missing)} (confira MT5_SYMBOL_SUFFIX / list_symbols)")
-        print(f"MT5 conectado ({engine.src.account.get('server')}). Dashboard em {url}")
+        engine = Engine(MT5Source(mt5), keys, suffix=config.MT5_SYMBOL_SUFFIX, **opts)
+        print(f"MT5 conectado ({engine.src.account.get('server')}).")
+        report(engine)
         run_loop(engine, state, args.interval)
 
 

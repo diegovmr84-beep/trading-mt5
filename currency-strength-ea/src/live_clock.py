@@ -1,31 +1,36 @@
-"""Relógio de mercado para o dashboard ao vivo: sessões e janelas de horário.
+"""Relógio de mercado do dashboard: sessões, janelas de horário e âncoras de dia.
 
-Diferente de `src/sessions.py` (aproximação em UTC fixo, usada só no relatório
-descritivo da Fase 1), aqui o horário de verão É considerado: o dashboard é
-usado para decidir na hora, e errar a abertura de Londres ou o rollover em uma
-hora durante metade do ano é inaceitável.
+O horário de verão É considerado (diferente de `src/sessions.py`, que usa UTC
+fixo só para o relatório descritivo da Fase 1): errar a abertura de NY em uma
+hora durante metade do ano é inaceitável para quem decide na hora.
 
-Regras de horário de verão implementadas à mão (mesma escolha de
-`src/market_hours.py`: sem `zoneinfo`/`tzdata`, que o Windows não traz):
+Regras implementadas à mão (mesma escolha de `src/market_hours.py`: sem
+`zoneinfo`/`tzdata`, que o Windows não traz):
 
 - EUA: 2º domingo de março 02:00 local (07:00 UTC) até 1º domingo de novembro
   02:00 local (06:00 UTC).
-- Reino Unido/UE: último domingo de março 01:00 UTC até último domingo de
+- Reino Unido: último domingo de março 01:00 UTC até último domingo de
   outubro 01:00 UTC.
-- Japão e Brasil: sem horário de verão (Brasil desde 2019): UTC+9 e UTC-3.
+- Japão: UTC+9, sem horário de verão. Brasil: UTC-3, sem horário de verão.
 
-Os horários das janelas são convenções de mercado amplamente usadas, não
-dados de mercado. Ficam todos em `SESSIONS` / `EVENTS` para serem fáceis de
-conferir e ajustar.
+Os horários são convenções de mercado amplamente divulgadas (aberturas,
+fixings, liquidações, estoques de petróleo), não dados de mercado. Ficam
+todos em `SESSIONS` / `EVENTS` para serem fáceis de conferir e ajustar.
+Não há calendário econômico aqui: CPI, payroll e FOMC caem nos horários
+"Dados EUA", mas o painel não sabe QUAIS dias têm divulgação relevante. Para
+isso a fonte da Exness traz os períodos de margem elevada (HMR), que a
+corretora marca em volta das notícias fortes.
 """
 
 from __future__ import annotations
 
 import calendar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 UTC = timezone.utc
+WEEKDAYS = (0, 1, 2, 3, 4)
+EVERY_DAY = (0, 1, 2, 3, 4, 5, 6)
 
 
 def _nth_sunday(year: int, month: int, n: int) -> int:
@@ -53,7 +58,6 @@ def uk_dst(dt_utc: datetime) -> bool:
     return start <= dt_utc < end
 
 
-# Deslocamento (horas) de cada praça em relação ao UTC, em função do instante.
 def utc_offset_hours(tz: str, dt_utc: datetime) -> int:
     if tz == "NY":
         return -4 if us_dst(dt_utc) else -5
@@ -69,9 +73,9 @@ def utc_offset_hours(tz: str, dt_utc: datetime) -> int:
 
 
 def local_to_utc(tz: str, day: date, hour: int, minute: int = 0) -> datetime:
-    """Converte uma hora local de uma praça num instante UTC. O deslocamento é
-    avaliado ao meio-dia UTC do mesmo dia, o que basta para horários de
-    pregão (nenhuma janela aqui cai na madrugada da troca de horário)."""
+    """Hora local de uma praça -> instante UTC. O deslocamento é avaliado ao
+    meio-dia UTC do mesmo dia (nenhuma janela aqui cai na madrugada da troca
+    de horário)."""
     probe = datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
     off = utc_offset_hours(tz, probe)
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC) - timedelta(hours=off)
@@ -81,15 +85,32 @@ def local_now(tz: str, dt_utc: datetime) -> datetime:
     return dt_utc + timedelta(hours=utc_offset_hours(tz, dt_utc))
 
 
+def last_anchor(now: datetime, tz: str, hm: tuple[int, int], weekdays=EVERY_DAY, back: int = 0) -> datetime:
+    """Último instante `hm` local (em dia da semana permitido) <= now.
+    `back=1` devolve o anterior a esse, e assim por diante."""
+    day = local_now(tz, now).date() + timedelta(days=1)
+    found = 0
+    for _ in range(30):
+        if day.weekday() in weekdays:
+            t = local_to_utc(tz, day, *hm)
+            if t <= now:
+                if found == back:
+                    return t
+                found += 1
+        day -= timedelta(days=1)
+    raise RuntimeError("âncora não encontrada em 30 dias")
+
+
 def fx_market_closed(dt_utc: datetime) -> bool:
-    """FX fechado de sexta 17:00 a domingo 17:00, hora de Nova York."""
+    """FX/CFDs de índices, metais e energia: fechados de sexta 17:00 a domingo
+    17:00/18:00 de NY. (Cripto não fecha — usar só para os outros.)"""
     ny = local_now("NY", dt_utc)
     dow, hour = ny.weekday(), ny.hour
     return dow == 5 or (dow == 4 and hour >= 17) or (dow == 6 and hour < 17)
 
 
 def in_rollover(dt_utc: datetime) -> bool:
-    """16:00-18:59 de NY: spread costuma abrir muito em volta do rollover."""
+    """16:00-18:59 de NY: spread costuma abrir em volta do rollover/pausa CME."""
     return local_now("NY", dt_utc).hour in (16, 17, 18)
 
 
@@ -99,15 +120,16 @@ class Session:
     label: str
     tz: str
     open_hm: tuple[int, int]
-    close_hm: tuple[int, int]
-    weekdays_only: bool = True
+    close_hm: tuple[int, int]          # se <= open, fecha no dia seguinte
+    weekdays: tuple[int, ...] = WEEKDAYS  # dias da semana em que a sessão ABRE
+    note: str = ""
 
 
 SESSIONS: list[Session] = [
-    Session("tokyo", "Tóquio", "TKY", (9, 0), (18, 0)),
-    Session("london", "Londres", "LON", (8, 0), (17, 0)),
-    Session("ny", "Nova York", "NY", (8, 0), (17, 0)),
-    Session("b3", "B3 (futuros)", "BRT", (9, 0), (18, 0)),
+    Session("tokyo", "Tóquio (ações)", "TKY", (9, 0), (15, 30), note="Nikkei à vista; JP225 mais líquido"),
+    Session("london", "Londres", "LON", (8, 0), (16, 30), note="ouro (LBMA), Brent"),
+    Session("ny_cash", "NY à vista", "NY", (9, 30), (16, 0), note="USTEC/US30/US500 com volume máximo"),
+    Session("cme_break", "Pausa CME", "NY", (17, 0), (18, 0), weekdays=(0, 1, 2, 3), note="índices, ouro e petróleo param; spread abre"),
 ]
 
 
@@ -118,94 +140,99 @@ class Event:
     tz: str
     hm: tuple[int, int]
     note: str
+    assets: tuple[str, ...] = ("*",)     # perfis afetados ("*" = todos)
+    weekdays: tuple[int, ...] = WEEKDAYS
 
+
+INDICES = ("USTEC", "US30", "US500")
+ENERGY = ("USOIL", "UKOIL")
 
 EVENTS: list[Event] = [
-    Event("tokyo_fix", "Fix de Tóquio", "TKY", (9, 55), "referência de câmbio no Japão; fluxo em JPY"),
-    Event("frankfurt_open", "Abertura Frankfurt", "LON", (7, 0), "início da liquidez europeia"),
-    Event("london_open", "Abertura Londres", "LON", (8, 0), "maior aumento de volume do dia em FX"),
-    Event("b3_open", "Abertura B3 (futuros)", "BRT", (9, 0), "WIN/WDO"),
-    Event("us_data", "Dados EUA 08:30 ET", "NY", (8, 30), "horário típico de payroll, CPI, etc."),
-    Event("nyse_open", "Abertura NYSE", "NY", (9, 30), "ações dos EUA abrem; índices e USD se mexem"),
-    Event("us_data_10", "Dados EUA 10:00 ET", "NY", (10, 0), "ISM, confiança etc."),
-    Event("london_fix", "Fix de Londres (WM/R)", "LON", (16, 0), "fluxo de rebalanceamento de grandes players"),
-    Event("rollover", "Rollover 17:00 ET", "NY", (17, 0), "spread abre; evite operar"),
+    Event("jp_open", "Abertura Tóquio", "TKY", (9, 0), "Nikkei à vista abre", ("JP225",)),
+    Event("jp_close", "Fechamento Tóquio", "TKY", (15, 30), "fim do pregão à vista", ("JP225",)),
+    Event("london_open", "Abertura Londres", "LON", (8, 0), "liquidez europeia entra", ("XAUUSD", "UKOIL", "JP225") + INDICES),
+    Event("lbma_am", "Fixing do ouro (LBMA AM)", "LON", (10, 30), "leilão de referência do ouro", ("XAUUSD",)),
+    Event("comex_open", "Abertura COMEX (ouro)", "NY", (8, 20), "pregão principal do ouro", ("XAUUSD",)),
+    Event("us_data", "Dados EUA 08:30 ET", "NY", (8, 30), "horário de payroll, CPI, PPI, pedidos de seguro", ("*",)),
+    Event("nymex_open", "Abertura NYMEX (WTI)", "NY", (9, 0), "pregão principal do petróleo", ENERGY),
+    Event("nyse_open", "Abertura NYSE", "NY", (9, 30), "maior volume do dia nos índices", INDICES + ("BTCUSD", "XAUUSD")),
+    Event("us_data_10", "Dados EUA 10:00 ET", "NY", (10, 0), "ISM, confiança, JOLTS", ("*",)),
+    Event("eia", "Estoques EIA (petróleo)", "NY", (10, 30), "estoques oficiais de petróleo, quartas", ENERGY, (2,)),
+    Event("lbma_pm", "Fixing do ouro (LBMA PM)", "LON", (15, 0), "leilão de referência do ouro", ("XAUUSD",)),
+    Event("fomc", "Horário FOMC 14:00 ET", "NY", (14, 0), "só em dia de reunião do Fed (8 por ano)", INDICES + ("XAUUSD", "BTCUSD"), (2,)),
+    Event("wti_settle", "Liquidação WTI", "NY", (14, 30), "preço de ajuste do petróleo", ENERGY),
+    Event("nyse_close", "Fechamento NYSE", "NY", (16, 0), "fim do pregão à vista", INDICES),
+    Event("api", "Estoques API (petróleo)", "NY", (16, 30), "estimativa privada de estoques, terças", ENERGY, (1,)),
+    Event("cme_break", "Pausa CME 17:00 ET", "NY", (17, 0), "índices/ouro/petróleo param 1h; spread abre", INDICES + ENERGY + ("XAUUSD",), (0, 1, 2, 3, 4)),
+    Event("brent_settle", "Liquidação Brent", "LON", (19, 30), "preço de ajuste do Brent (ICE)", ("UKOIL",)),
+    Event("funding_00", "Funding BTC 00:00 UTC", "UTC", (0, 0), "pagamento de funding dos perpétuos", ("BTCUSD",), EVERY_DAY),
+    Event("funding_08", "Funding BTC 08:00 UTC", "UTC", (8, 0), "pagamento de funding dos perpétuos", ("BTCUSD",), EVERY_DAY),
+    Event("funding_16", "Funding BTC 16:00 UTC", "UTC", (16, 0), "pagamento de funding dos perpétuos", ("BTCUSD",), EVERY_DAY),
 ]
 
 
-def _is_weekday(day: date) -> bool:
-    return day.weekday() < 5
+def _session_window(s: Session, day: date) -> tuple[datetime, datetime]:
+    o = local_to_utc(s.tz, day, *s.open_hm)
+    close_day = day + timedelta(days=1) if s.close_hm <= s.open_hm else day
+    return o, local_to_utc(s.tz, close_day, *s.close_hm)
 
 
 def session_status(now: datetime) -> list[dict]:
-    """Estado de cada sessão: aberta/fechada e minutos até a próxima troca."""
     out = []
     for s in SESSIONS:
-        state, minutes_to_change = None, None
+        state, minutes, win = None, None, None
         local_day = local_now(s.tz, now).date()
-        # Varre do dia local anterior até 7 dias à frente: acha a janela
-        # atual (se houver) ou a próxima abertura.
-        for d in range(-1, 8):
+        for d in range(-2, 9):
             day = local_day + timedelta(days=d)
-            if s.weekdays_only and not _is_weekday(day):
+            if day.weekday() not in s.weekdays:
                 continue
-            o = local_to_utc(s.tz, day, *s.open_hm)
-            c = local_to_utc(s.tz, day, *s.close_hm)
+            o, c = _session_window(s, day)
             if o <= now < c:
-                state, minutes_to_change = "open", (c - now).total_seconds() / 60
+                state, minutes, win = "open", (c - now).total_seconds() / 60, (o, c)
                 break
             if now < o:
-                state, minutes_to_change = "closed", (o - now).total_seconds() / 60
+                state, minutes, win = "closed", (o - now).total_seconds() / 60, (o, c)
                 break
-        out.append(
-            {
-                "key": s.key,
-                "label": s.label,
-                "state": state,
-                "minutes_to_change": round(minutes_to_change) if minutes_to_change is not None else None,
-                "local_time": local_now(s.tz, now).strftime("%H:%M"),
-            }
-        )
+        out.append({
+            "key": s.key, "label": s.label, "note": s.note, "state": state,
+            "minutes_to_change": round(minutes) if minutes is not None else None,
+            "window_utc": [w.strftime("%Y-%m-%dT%H:%M:%SZ") for w in win] if win else None,
+            "local_time": local_now(s.tz, now).strftime("%H:%M"),
+        })
     return out
 
 
-def upcoming_events(now: datetime, horizon_hours: float = 24.0, lookback_minutes: float = 15.0) -> list[dict]:
-    """Eventos de horário de hoje/amanhã: os que acabaram de passar (até
-    `lookback_minutes`) e os próximos até `horizon_hours`. Só dias úteis."""
+def upcoming_events(now: datetime, assets: list[str] | None = None, horizon_hours: float = 24.0, lookback_minutes: float = 15.0) -> list[dict]:
+    """Eventos que acabaram de passar (até `lookback_minutes`) e os próximos
+    até `horizon_hours`, só dos perfis em `assets` (None = todos)."""
+    wanted = set(assets) if assets else None
     rows = []
     for e in EVENTS:
+        affected = list(e.assets) if e.assets != ("*",) else ["*"]
+        if wanted is not None and "*" not in affected and not (wanted & set(affected)):
+            continue
         local_day = local_now(e.tz, now).date()
         for d in (-1, 0, 1, 2, 3):
             day = local_day + timedelta(days=d)
-            if not _is_weekday(day):
+            if day.weekday() not in e.weekdays:
                 continue
             t = local_to_utc(e.tz, day, *e.hm)
             delta_min = (t - now).total_seconds() / 60
             if -lookback_minutes <= delta_min <= horizon_hours * 60:
-                rows.append(
-                    {
-                        "key": e.key,
-                        "label": e.label,
-                        "note": e.note,
-                        "utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                        "minutes_from_now": round(delta_min),
-                    }
-                )
+                shown = sorted(wanted & set(affected)) if (wanted and "*" not in affected) else (["todos"] if "*" in affected else affected)
+                rows.append({
+                    "key": e.key, "label": e.label, "note": e.note, "assets": shown,
+                    "utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "minutes_from_now": round(delta_min),
+                })
     rows.sort(key=lambda r: r["minutes_from_now"])
     return rows
 
 
-def overlap_london_ny(now: datetime) -> bool:
-    st = {s["key"]: s["state"] for s in session_status(now)}
-    return st.get("london") == "open" and st.get("ny") == "open"
-
-
-def clock_snapshot(now: datetime) -> dict:
+def clock_snapshot(now: datetime, assets: list[str] | None = None) -> dict:
     return {
         "utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "sessions": session_status(now),
-        "events": upcoming_events(now),
-        "overlap_london_ny": overlap_london_ny(now),
+        "events": upcoming_events(now, assets),
         "fx_closed": fx_market_closed(now),
         "rollover": in_rollover(now),
     }

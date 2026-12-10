@@ -1,13 +1,13 @@
-"""Monta o snapshot do dashboard: junta fonte de dado, relógio e métricas.
+"""Monta o snapshot do dashboard: fonte de dado + perfis + relógio + métricas.
 
 Cadência:
-- rápido (a cada ciclo, ~2 s): tick, M1, ticks -> preço, Δ24h, VWAP,
-  polaridade, fluxo, spread.
-- lento (a cada `slow_every_s`, ~60 s): M5, H1 e os 28 pares -> volume
-  relativo, exaustão, perfil horário, força das moedas.
+- rápido (a cada ciclo, ~2 s): tick, M1, ticks, conta -> preço, Δ, VWAP do
+  dia, polaridade, fluxo, spread, posições.
+- lento (a cada `slow_every_s`, ~60 s): M5 e H1 -> níveis-chave, volume
+  relativo, exaustão, perfil horário.
 
-Todas as chamadas ao MT5 acontecem numa única thread (a do loop), porque o
-pacote MetaTrader5 não é thread-safe.
+Chamadas ao MT5 acontecem numa única thread (a do loop): o pacote MetaTrader5
+não é thread-safe.
 """
 
 from __future__ import annotations
@@ -21,21 +21,14 @@ import pandas as pd
 
 from src import live_clock as clock
 from src import live_metrics as lm
-from src.pairs import generate_pairs
+from src.live_assets import PROFILES, profile_for
 
 UTC = timezone.utc
 
 
-def fx_day_start(now: datetime) -> datetime:
-    """Início do dia FX: último 17:00 de Nova York antes de `now`."""
-    day = clock.local_now("NY", now).date()
-    t = clock.local_to_utc("NY", day, 17, 0)
-    return t if t <= now else clock.local_to_utc("NY", day - timedelta(days=1), 17, 0)
-
-
 def jsonable(obj):
     if isinstance(obj, dict):
-        return {k: jsonable(v) for k, v in obj.items()}
+        return {str(k): jsonable(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [jsonable(v) for v in obj]
     if isinstance(obj, (np.floating, float)):
@@ -43,84 +36,93 @@ def jsonable(obj):
         return None if math.isnan(f) or math.isinf(f) else f
     if isinstance(obj, np.integer):
         return int(obj)
-    if isinstance(obj, (np.bool_,)):
+    if isinstance(obj, np.bool_):
         return bool(obj)
+    if isinstance(obj, datetime):
+        return obj.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return obj
 
 
+def day_bounds(profile, now: datetime) -> tuple[datetime, datetime, datetime | None]:
+    """(início do dia do ativo, início do dia anterior, abertura do pregão principal do dia)."""
+    tz, hm, wd = profile.anchor
+    start = clock.last_anchor(now, tz, hm, wd)
+    prev = clock.last_anchor(now, tz, hm, wd, back=1)
+    cash_open = None
+    if profile.cash:
+        ctz, (oh, om), _ = profile.cash
+        d0 = clock.local_now(ctz, start).date()
+        for k in range(0, 4):
+            t = clock.local_to_utc(ctz, d0 + timedelta(days=k), oh, om)
+            if t >= start:
+                cash_open = t if (t - start) < timedelta(hours=30) else None
+                break
+    return start, prev, cash_open
+
+
 class Engine:
-    def __init__(self, source, watchlist: list[str], suffix: str = "", slow_every_s: float = 60.0, thresholds: dict | None = None):
+    def __init__(self, source, keys: list[str], suffix: str = "", slow_every_s: float = 60.0, thresholds: dict | None = None,
+                 crypto_flow=None, daily_loss_limit: float | None = None, max_trades: int | None = None, account_day_tz: str = "BRT"):
         self.src = source
-        self.suffix = suffix
-        self.watch = [s for s in watchlist if source.ensure_symbol(s)]
-        self.missing = [s for s in watchlist if s not in self.watch]
+        self.keys = keys
+        self.symbols = source.resolve(keys, suffix)
+        self.watch = [(k, s) for k, s in self.symbols.items() if s]
+        self.missing = [k for k, s in self.symbols.items() if not s]
+        self.sym_to_key = {s: k for k, s in self.watch}
         self.slow_every_s = slow_every_s
         self.thresholds = thresholds or {}
+        self.crypto = crypto_flow
+        self.daily_loss_limit = daily_loss_limit
+        self.max_trades = max_trades
+        self.account_day_tz = account_day_tz
         self._slow_at = 0.0
         self._slow: dict[str, dict] = {}
-        self._strength: dict = {}
-        self._info = {s: source.symbol_info(s) for s in self.watch}
-        self.src.detect_offset(self.watch)
+        self._info = {s: source.symbol_info(s) for _, s in self.watch}
+        self.src.detect_offset([s for _, s in self.watch])
 
     # -- parte lenta ---------------------------------------------------------------
-    def _refresh_slow(self, now: datetime) -> None:
-        for s in self.watch:
+    def _refresh_slow(self) -> None:
+        for _, s in self.watch:
             m5 = self.src.rates(s, "M5")
             h1 = self.src.rates(s, "H1")
             self._slow[s] = {"m5": m5, "h1": h1, "profile": lm.hourly_profile(m5)}
-        changes = {}
-        for p in generate_pairs():
-            sym = p + self.suffix
-            if not self.src.ensure_symbol(sym):
-                continue
-            m5 = self.src.rates(sym, "M5")
-            t = self.src.tick(sym)
-            if m5.empty or t is None:
-                continue
-            price = (t["bid"] + t["ask"]) / 2
-            changes[p] = {
-                "24h": lm.pct_change(price, lm.price_at_or_before(m5, now - timedelta(hours=24))),
-                "day": lm.pct_change(price, lm.price_at_or_before(m5, fx_day_start(now))),
-            }
-        self._strength = {
-            "24h": lm.currency_strength({p: c["24h"] for p, c in changes.items()}),
-            "day": lm.currency_strength({p: c["day"] for p, c in changes.items()}),
-            "pairs_available": len(changes),
-        }
         self._slow_at = time.monotonic()
 
-    # -- por símbolo -----------------------------------------------------------------
-    def _row(self, s: str, now: datetime) -> dict:
+    # -- por ativo -------------------------------------------------------------------
+    def _row(self, key: str, s: str, now: datetime) -> dict:
+        prof = profile_for(key)
         info = self._info[s]
         t = self.src.tick(s)
         m1 = self.src.rates(s, "M1")
         slow = self._slow.get(s, {})
         m5, h1 = slow.get("m5", pd.DataFrame()), slow.get("h1", pd.DataFrame())
-        row: dict = {"symbol": s, "description": info.get("description")}
+        row: dict = {"key": key, "symbol": s, "label": prof.label, "asset_class": prof.asset_class, "description": info.get("description")}
         if t is None or m1.empty:
             row["error"] = "sem cotação"
             return row
         bid, ask = t["bid"], t["ask"]
-        price = (bid + ask) / 2 if bid and ask else t["last"]
-        pip, unit = lm.pip_size(info["digits"], info["point"])
-        spread = (ask - bid) if bid and ask else None
+        price = (bid + ask) / 2
+        pip, unit = lm.pip_size(info["digits"], info["point"], fx=key not in PROFILES)
+        spread = ask - bid if bid and ask else None
 
         ref24 = lm.price_at_or_before(m1, now - timedelta(hours=24))
         if ref24 is None and not h1.empty:
             ref24 = lm.price_at_or_before(h1, now - timedelta(hours=24))
         ch24 = lm.pct_change(price, ref24)
-        day0 = fx_day_start(now)
-        ch_day = lm.pct_change(price, lm.price_at_or_before(m1, day0) if (m1.index[0] <= day0) else None)
+
+        day_start, prev_start, cash_open = day_bounds(prof, now)
+        kl = lm.key_levels(m5, now, day_start, prev_start, cash_open, prof.or_minutes, prof.overnight, price)
+        m1_day = m1[m1.index >= day_start]
+        vw = kl["vwap_day"] if kl["vwap_day"] is not None else lm.vwap(m1_day)
+        pol = lm.polarity(m1_day, vw, price, now)
 
         m1_24 = lm.window(m1, now, 24)
-        vw = lm.vwap(m1_24)
-        pol = lm.polarity(m1_24, vw, price, now)
         rng = lm.range_position(m1_24, price)
-
         closed_m5 = m5[m5.index + pd.Timedelta(minutes=5) <= now] if not m5.empty else m5
         atr_m5 = lm.atr(closed_m5, 14)
+        near = lm.nearest_levels(kl["levels"], price, atr_m5)
         p5 = lm.price_at_or_before(m1, now - timedelta(minutes=5))
-        move5 = None if (atr_m5 in (None, 0) or p5 is None) else (price - p5) / atr_m5
+        move5 = None if (not atr_m5 or p5 is None) else (price - p5) / atr_m5
 
         rv15 = lm.relative_volume(m5, now, n_bars=3) if not m5.empty else {"rvol": None}
         rv5 = lm.relative_volume(m5, now, n_bars=1) if not m5.empty else {"rvol": None}
@@ -132,76 +134,103 @@ class Engine:
         f1 = lm.order_flow(ticks, now_ms, window_s=60)
 
         spark = m1_24["close"].resample("10min").last().dropna() if not m1_24.empty else pd.Series(dtype=float)
-        quote_age_s = (now - t["time_utc"]).total_seconds() if t.get("time_utc") else None
+        age = (now - t["time_utc"]).total_seconds() if t.get("time_utc") else None
 
-        row.update(
-            {
-                "price": price,
-                "bid": bid,
-                "ask": ask,
-                "digits": info["digits"],
-                "pip": pip,
-                "unit": unit,
-                "quote_age_s": quote_age_s,
-                "change_24h": ch24,
-                "change_day": ch_day,
-                "exhaustion_pct": ex["percentile"],
-                "exhaustion_z": ex["z"],
-                "high_24h": rng["high"],
-                "low_24h": rng["low"],
-                "range_pos": rng["position"],
-                "vwap_24h": vw,
-                "vwap_side": pol["side"],
-                "vwap_flip_min": pol["flip_minutes"],
-                "atr_m5": atr_m5,
-                "atr_m5_pips": None if atr_m5 is None else atr_m5 / pip,
-                "move_5m_atr": move5,
-                "spread": spread,
-                "spread_pips": None if spread is None else spread / pip,
-                "spread_atr": None if (spread is None or not atr_m5) else spread / atr_m5,
-                "breakeven_1atr": None if (spread is None or not atr_m5) else lm.breakeven_hit_rate(atr_m5, spread),
-                "rvol": rv15["rvol"],
-                "rvol_5m": rv5["rvol"],
-                "flow_mode": f5["mode"],
-                "flow_imbalance": f5["imbalance"],
-                "flow_delta": f5["delta"],
-                "flow_n": f5["n"],
-                "flow_imbalance_1m": f1["imbalance"],
-                "big_buy": f5["big_buy"],
-                "big_sell": f5["big_sell"],
-                "big_threshold": f5["big_threshold"],
-                "hourly_profile": slow.get("profile"),
-                "spark": [float(v) for v in spark.to_numpy()],
-                "spark_start_utc": spark.index[0].strftime("%Y-%m-%dT%H:%M:%SZ") if len(spark) else None,
-                "lot": {k: info[k] for k in ("tick_size", "tick_value", "volume_min", "volume_step", "volume_max")},
-            }
-        )
+        row.update({
+            "price": price, "bid": bid, "ask": ask, "digits": info["digits"], "pip": pip, "unit": unit,
+            "quote_age_s": age,
+            "change_24h": ch24,
+            "change_day": lm.pct_change(price, kl["day_open"]),
+            "day_start_utc": day_start, "cash_open_utc": cash_open,
+            "exhaustion_pct": ex["percentile"], "exhaustion_z": ex["z"],
+            "high_24h": rng["high"], "low_24h": rng["low"], "range_pos": rng["position"],
+            "vwap_day": vw, "vwap_side": pol["side"], "vwap_flip_min": pol["flip_minutes"],
+            "levels": kl["levels"], "level_above": near["above"], "level_below": near["below"],
+            "atr_m5": atr_m5, "atr_m5_pips": None if atr_m5 is None else atr_m5 / pip,
+            "move_5m_atr": move5,
+            "spread": spread, "spread_pips": None if spread is None else spread / pip,
+            "spread_atr": None if (spread is None or not atr_m5) else spread / atr_m5,
+            "breakeven_1atr": None if (spread is None or not atr_m5) else lm.breakeven_hit_rate(atr_m5, spread),
+            "rvol": rv15["rvol"], "rvol_5m": rv5["rvol"], "rvol_kind": "tick",
+            "flow_mode": f5["mode"], "flow_source": "ticks da corretora", "flow_imbalance": f5["imbalance"],
+            "flow_delta": f5["delta"], "flow_n": f5["n"], "flow_imbalance_1m": f1["imbalance"],
+            "big_buy": f5["big_buy"], "big_sell": f5["big_sell"], "big_threshold": f5["big_threshold"],
+            "hourly_profile": slow.get("profile"),
+            "spark": [float(v) for v in spark.to_numpy()],
+            "spark_start_utc": spark.index[0] if len(spark) else None,
+            "lot": {k: info[k] for k in ("tick_size", "tick_value", "volume_min", "volume_step", "volume_max", "contract_size")},
+        })
+        if key == "BTCUSD" and self.crypto is not None:
+            c = self.crypto.snapshot()
+            row.update({
+                "flow_mode": "real", "flow_source": c["source"], "flow_imbalance": c["flow_imbalance"],
+                "flow_imbalance_1m": c["flow_imbalance_1m"], "flow_delta": c["flow_delta"], "flow_n": c["flow_n"],
+                "big_buy": c["big_buy"], "big_sell": c["big_sell"], "big_threshold": c["big_threshold"],
+                "big_buy_usd": c["big_buy_usd"], "big_sell_usd": c["big_sell_usd"],
+                "cvd_30m": c["cvd_30m"], "derivatives": c["derivatives"], "crypto_status": c["status"],
+                "crypto_errors": c["errors"], "missed_trades": c["missed_trades"],
+            })
+            if c["rvol"] is not None:
+                row.update({"rvol": c["rvol"], "rvol_kind": "real", "vol_15m_usd": c["vol_15m_usd"]})
         return row
+
+    # -- conta -------------------------------------------------------------------------
+    def _account(self, now: datetime) -> dict | None:
+        try:
+            st = self.src.account_state()
+        except Exception as exc:
+            return {"error": f"{type(exc).__name__}: {exc}"}
+        if st is None:
+            return None
+        day0 = clock.last_anchor(now, self.account_day_tz, (0, 0))
+        try:
+            closed = self.src.closed_trades(day0)
+            pos = self.src.positions()
+        except Exception as exc:
+            return {"state": st, "error": f"{type(exc).__name__}: {exc}"}
+        for p in pos:
+            p["key"] = self.sym_to_key.get(p["symbol"], p["symbol"])
+        floating = st.get("floating")
+        day = lm.account_day_stats(closed, floating, self.daily_loss_limit, self.max_trades)
+        return {"state": st, "positions": pos, "day": day, "day_start_utc": day0,
+                "closed": [{"time": c["time"], "symbol": c["symbol"], "pnl": c["pnl"]} for c in closed[-30:]]}
 
     def snapshot(self) -> dict:
         now = self.src.now()
         if time.monotonic() - self._slow_at >= self.slow_every_s or not self._slow:
-            self._refresh_slow(now)
+            self._refresh_slow()
         rows = []
-        for s in self.watch:
+        for key, s in self.watch:
             try:
-                rows.append(self._row(s, now))
-            except Exception as exc:  # um símbolo com problema não derruba a tela
-                rows.append({"symbol": s, "error": f"{type(exc).__name__}: {exc}"})
-        clk = clock.clock_snapshot(now)
-        alerts = lm.build_alerts([r for r in rows if "error" not in r], clk, self.thresholds)
-        return jsonable(
-            {
-                "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "demo": self.src.is_demo,
-                "source": self.src.name,
-                "account": getattr(self.src, "account", {}),
-                "server_offset": {"source": getattr(self.src, "offset_source", None), "hours": (getattr(self.src, "offset_s", 0) or 0) / 3600},
-                "missing_symbols": self.missing,
-                "clock": clk,
-                "rows": rows,
-                "strength": self._strength,
-                "alerts": alerts,
-                "thresholds": {**lm.DEFAULT_THRESHOLDS, **self.thresholds},
-            }
-        )
+                rows.append(self._row(key, s, now))
+            except Exception as exc:  # um ativo com problema não derruba a tela
+                rows.append({"key": key, "symbol": s, "error": f"{type(exc).__name__}: {exc}"})
+        clk = clock.clock_snapshot(now, [k for k, _ in self.watch])
+        account = self._account(now)
+        try:
+            hmr = self.src.hmr()
+        except Exception:
+            hmr = []
+        hmr_view = []
+        for p in hmr:
+            w = lm.hmr_window(p, now)
+            if w:
+                hmr_view.append({**p, "start_utc": w[0], "end_utc": w[1], "active": w[0] <= now < w[1]})
+        hmr_view.sort(key=lambda p: p["start_utc"])
+        alerts = lm.build_alerts([r for r in rows if "error" not in r], clk, self.thresholds,
+                                 account if account and "day" in account else None, hmr, now)
+        return jsonable({
+            "generated_utc": now,
+            "demo": self.src.is_demo,
+            "source": self.src.name,
+            "source_status": self.src.status(),
+            "account_info": getattr(self.src, "account", {}),
+            "server_offset": {"source": getattr(self.src, "offset_source", None), "hours": (getattr(self.src, "offset_s", 0) or 0) / 3600},
+            "missing_symbols": self.missing,
+            "clock": clk,
+            "rows": rows,
+            "account": account,
+            "hmr": hmr_view[:10],
+            "alerts": alerts,
+            "thresholds": {**lm.DEFAULT_THRESHOLDS, **self.thresholds},
+        })

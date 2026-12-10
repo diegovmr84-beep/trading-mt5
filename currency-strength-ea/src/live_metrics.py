@@ -42,9 +42,15 @@ TICK_FLAG_SELL = 64
 # --- Unidades ---------------------------------------------------------------------
 
 
-def pip_size(digits: int, point: float) -> tuple[float, str]:
-    """Tamanho do pip e o nome da unidade. FX cotado com 5 ou 3 casas usa
-    pip = 10 points; o resto (ouro, índices, B3) usa o próprio point ("pts")."""
+def pip_size(digits: int, point: float, fx: bool = True) -> tuple[float, str]:
+    """Unidade de distância mostrada na tela.
+
+    - FX (5 ou 3 casas): pip = 10 points.
+    - Índices, ouro, petróleo, BTC (`fx=False`): "pontos" = 1,00 do preço, que é
+      como se fala nesses mercados (USTEC andou 40 pontos, ouro andou 5 dólares).
+    """
+    if not fx:
+        return 1.0, "pts"
     if digits in (3, 5):
         return point * 10, "pips"
     return point, "pts"
@@ -294,6 +300,152 @@ def currency_strength(changes: dict[str, float | None]) -> dict[str, dict]:
     return {c: {"strength": float(np.mean(v)) if v else None, "pairs": len(v)} for c, v in acc.items()}
 
 
+# --- Níveis-chave do dia ------------------------------------------------------------
+
+
+def key_levels(m5: pd.DataFrame, now: datetime, day_start: datetime, prev_day_start: datetime,
+               cash_open: datetime | None, or_minutes: int, overnight: bool, price: float) -> dict:
+    """Níveis que scalpers de índice/ouro/petróleo olham, calculados do M5:
+
+    - PDH/PDL/PDC: máxima, mínima e fechamento do dia anterior do ativo.
+    - Abertura do dia, máxima e mínima do dia até agora (inclui o preço atual).
+    - ONH/ONL: máxima/mínima "overnight" (início do dia até o pregão principal).
+    - ORH/ORL: faixa dos primeiros `or_minutes` do pregão principal.
+    - VWAP do dia: desde o início do dia, ponderado por tick volume.
+    """
+    step = pd.Timedelta(minutes=5)
+    out: dict = {"levels": [], "day_open": None, "vwap_day": None}
+    if m5.empty:
+        return out
+    today = m5[(m5.index >= day_start) & (m5.index < now)]
+    prev = m5[(m5.index >= prev_day_start) & (m5.index < day_start)]
+    lv = []
+    if not prev.empty:
+        lv += [("PDH", float(prev["high"].max())), ("PDL", float(prev["low"].min())), ("PDC", float(prev["close"].iloc[-1]))]
+    if not today.empty:
+        out["day_open"] = float(today["open"].iloc[0])
+        out["vwap_day"] = vwap(today)
+        lv += [("Abertura", out["day_open"]),
+               ("Máx. dia", max(float(today["high"].max()), price)),
+               ("Mín. dia", min(float(today["low"].min()), price))]
+    if cash_open is not None and day_start <= cash_open:
+        if overnight:
+            on = today[today.index < cash_open]
+            if not on.empty:
+                lv += [("ONH", float(on["high"].max())), ("ONL", float(on["low"].min()))]
+        or_end = cash_open + timedelta(minutes=or_minutes)
+        if now >= or_end:
+            orb = today[(today.index >= cash_open) & (today.index + step <= or_end)]
+            if not orb.empty:
+                lv += [("ORH", float(orb["high"].max())), ("ORL", float(orb["low"].min()))]
+    if out["vwap_day"] is not None:
+        lv.append(("VWAP dia", out["vwap_day"]))
+    out["levels"] = [{"name": n, "price": p} for n, p in lv]
+    return out
+
+
+def nearest_levels(levels: list[dict], price: float, atr_value: float | None) -> dict:
+    """Nível mais próximo acima e abaixo do preço, com a distância em ATR.
+    Ignora "Máx./Mín. dia" (o preço sempre está colado num deles)."""
+    res = {"above": None, "below": None}
+    usable = [l for l in levels if l["name"] not in ("Máx. dia", "Mín. dia")]
+    above = [l for l in usable if l["price"] > price]
+    below = [l for l in usable if l["price"] < price]
+    for side, group, key in (("above", above, min), ("below", below, max)):
+        if group:
+            l = key(group, key=lambda x: x["price"])
+            dist = abs(l["price"] - price)
+            res[side] = {**l, "dist": dist, "dist_atr": None if not atr_value else dist / atr_value}
+    return res
+
+
+# --- Conta: desempenho do dia --------------------------------------------------------
+
+
+def account_day_stats(closed: list[dict], floating: float | None = None, daily_loss_limit: float | None = None,
+                      max_trades: int | None = None) -> dict:
+    """Estatística do dia a partir dos trades FECHADOS (`pnl` líquido de
+    comissão e swap, `time` UTC), em ordem de fechamento."""
+    pnls = [float(t["pnl"]) for t in closed]
+    wins = [p for p in pnls if p > 0]
+    losses = [p for p in pnls if p < 0]
+    net = float(sum(pnls))
+    streak = 0
+    for p in reversed(pnls):
+        if p < 0:
+            streak += 1
+        else:
+            break
+    cum = np.cumsum(pnls) if pnls else np.array([0.0])
+    peak = np.maximum.accumulate(np.concatenate([[0.0], cum]))
+    dd = float((np.concatenate([[0.0], cum]) - peak).min())
+    total_now = net + (floating or 0.0)
+    limit_hit = daily_loss_limit is not None and daily_loss_limit > 0 and total_now <= -daily_loss_limit
+    return {
+        "trades": len(pnls),
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate": None if not pnls else len(wins) / len(pnls),
+        "net": net,
+        "avg_win": float(np.mean(wins)) if wins else None,
+        "avg_loss": float(np.mean(losses)) if losses else None,
+        "payoff": (float(np.mean(wins)) / abs(float(np.mean(losses)))) if wins and losses else None,
+        "loss_streak": streak,
+        "max_drawdown": dd,
+        "floating": floating,
+        "net_with_floating": total_now,
+        "daily_loss_limit": daily_loss_limit,
+        "limit_used": None if not daily_loss_limit else max(0.0, -total_now) / daily_loss_limit,
+        "limit_hit": bool(limit_hit),
+        "max_trades": max_trades,
+        "max_trades_hit": bool(max_trades and len(pnls) >= max_trades),
+    }
+
+
+# --- Períodos HMR da Exness ----------------------------------------------------------
+
+_DAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+
+
+def hmr_window(period: dict, now: datetime) -> tuple[datetime, datetime] | None:
+    """Converte um período HMR em (início, fim) UTC.
+
+    - `regular`: datas absolutas "YYYY-MM-DD HH:MM:SS" (horário do servidor,
+      tratado como UTC — a Exness opera em UTC+0).
+    - `periodic`: semanal, "Day, HH:MM:SS". Devolve a ocorrência em curso ou
+      a próxima.
+    """
+    from datetime import timezone as _tz
+
+    st, en = str(period.get("start_time", "")), str(period.get("end_time", ""))
+    try:
+        if period.get("event_type") == "periodic" or "," in st:
+            def parse(x):
+                d, t = [y.strip() for y in x.split(",", 1)]
+                h, m, *sec = [int(v) for v in t.split(":")]
+                return _DAYS[d[:3].lower()], h, m, (sec[0] if sec else 0)
+            (sd, sh, sm, ss), (ed, eh, em, es) = parse(st), parse(en)
+            week0 = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+            for wk in (-1, 0, 1):
+                base = week0 + timedelta(weeks=wk)
+                start = base + timedelta(days=sd, hours=sh, minutes=sm, seconds=ss)
+                end = base + timedelta(days=ed, hours=eh, minutes=em, seconds=es)
+                if end <= start:
+                    end += timedelta(weeks=1)
+                if end > now:
+                    return start, end
+            return None
+        start = datetime.fromisoformat(st.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(en.replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=_tz.utc)
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=_tz.utc)
+        return (start, end) if end > now else None
+    except (ValueError, KeyError, IndexError):
+        return None
+
+
 # --- Alertas ------------------------------------------------------------------------
 
 DEFAULT_THRESHOLDS = {
@@ -305,58 +457,101 @@ DEFAULT_THRESHOLDS = {
     "flow_imbalance": 0.35,
     "flow_min_n": 30,
     "event_soon_min": 10,
+    "level_near_atr": 0.5,
+    "stale_quote_s": 120,
+    "loss_streak": 3,
+    "funding_extreme": 0.0005,   # 0,05% por 8h
+    "oi_jump_pct": 1.0,          # variação de OI em 15 min
 }
 
 
-def build_alerts(rows: list[dict], clock: dict, th: dict | None = None) -> list[dict]:
-    """Converte o estado em frases curtas. São avisos de contexto, não sinais
-    de compra/venda: nada aqui foi validado como edge."""
+def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account: dict | None = None,
+                 hmr: list[dict] | None = None, now: datetime | None = None) -> list[dict]:
+    """Converte o estado em frases curtas. São avisos de contexto e de
+    disciplina, não sinais de compra/venda: nada aqui foi validado como edge."""
     th = {**DEFAULT_THRESHOLDS, **(th or {})}
     alerts: list[dict] = []
 
     def add(level: str, symbol: str | None, text: str, kind: str):
         alerts.append({"level": level, "symbol": symbol, "text": text, "kind": kind})
 
-    if clock.get("fx_closed"):
-        add("critical", None, "Mercado FX fechado (fim de semana): cotações congeladas, spread largo.", "clock")
-    elif clock.get("rollover"):
-        add("serious", None, "Janela do rollover (16h-19h de NY): spread costuma abrir, evite scalping.", "clock")
+    if account:
+        st = account.get("day") or {}
+        if st.get("limit_hit"):
+            add("critical", None, f"Limite de perda do dia atingido ({st['net_with_floating']:.2f}). Pare de operar hoje.", "account")
+        elif st.get("limit_used") is not None and st["limit_used"] >= 0.7:
+            add("serious", None, f"Já usou {st['limit_used']*100:.0f}% do limite de perda do dia.", "account")
+        if st.get("loss_streak", 0) >= th["loss_streak"]:
+            add("serious", None, f"{st['loss_streak']} perdas seguidas. Pausa antes do próximo trade.", "account")
+        if st.get("max_trades_hit"):
+            add("warning", None, f"Atingiu o máximo de {st['max_trades']} trades do dia.", "account")
+
+    if clock.get("rollover"):
+        add("warning", None, "Perto da pausa CME / rollover (16h-19h de NY): spread costuma abrir.", "clock")
     for e in clock.get("events", []):
         m = e["minutes_from_now"]
+        quem = ", ".join(e.get("assets") or [])
         if 0 <= m <= th["event_soon_min"]:
-            add("warning", None, f"{e['label']} em {m} min — {e['note']}.", "clock")
+            add("warning", None, f"{e['label']} em {m} min ({quem}) — {e['note']}.", "clock")
         elif -5 <= m < 0:
-            add("warning", None, f"{e['label']} há {-m} min — {e['note']}.", "clock")
+            add("warning", None, f"{e['label']} há {-m} min ({quem}) — {e['note']}.", "clock")
+
+    if hmr and now is not None:
+        for p in hmr:
+            win = hmr_window(p, now)
+            if win is None:
+                continue
+            start, end = win
+            insts = ", ".join(p.get("instruments", [])[:6])
+            if start <= now < end:
+                add("critical", None, f"Exness em margem elevada (HMR, alavancagem máx. {p.get('leverage')}) até {end:%H:%M} UTC: {insts}. Notícia forte.", "news")
+            elif 0 <= (start - now).total_seconds() / 60 <= 60:
+                add("serious", None, f"HMR começa em {int((start - now).total_seconds() // 60)} min ({start:%H:%M} UTC): {insts}. Notícia forte agendada.", "news")
 
     for r in rows:
         s = r["symbol"]
+        age = r.get("quote_age_s")
+        if age is not None and age >= th["stale_quote_s"]:
+            add("serious", s, f"cotação parada há {age/60:.0f} min (mercado fechado ou sem feed).", "clock")
+            continue
         rv = r.get("rvol")
         if rv is not None and rv >= th["rvol_high"]:
-            add("warning", s, f"volume {rv:.1f}× o normal para este horário (tick volume, 15 min).", "volume")
-        elif rv is not None and rv <= th["rvol_low"] and not clock.get("fx_closed"):
+            fonte = "volume financeiro" if r.get("rvol_kind") == "real" else "tick volume"
+            add("warning", s, f"volume {rv:.1f}× o normal para este horário ({fonte}, 15 min).", "volume")
+        elif rv is not None and rv <= th["rvol_low"]:
             add("info", s, f"volume só {rv:.1f}× o normal para o horário — mercado parado.", "volume")
-        ex = r.get("exhaustion_pct")
-        ch = r.get("change_24h")
+        ex, ch = r.get("exhaustion_pct"), r.get("change_24h")
         if ex is not None and ex >= th["exhaustion_pct"] and ch is not None:
             dir_ = "alta" if ch > 0 else "baixa"
             add("warning", s, f"{dir_} de {ch:+.2f}% em 24h: maior que {ex:.0f}% dos dias do histórico (movimento esticado).", "exhaustion")
-        fm = r.get("vwap_flip_min")
-        side = r.get("vwap_side")
+        fm, side = r.get("vwap_flip_min"), r.get("vwap_side")
         if fm is not None and fm <= th["flip_recent_min"] and side:
             lado = "acima" if side > 0 else "abaixo"
-            add("info", s, f"cruzou para {lado} do VWAP 24h há {fm:.0f} min (mudança de polaridade).", "polarity")
+            add("info", s, f"cruzou para {lado} do VWAP do dia há {fm:.0f} min (mudança de polaridade).", "polarity")
+        for side_key, word in (("level_above", "acima"), ("level_below", "abaixo")):
+            lvl = r.get(side_key)
+            if lvl and lvl.get("dist_atr") is not None and lvl["dist_atr"] <= th["level_near_atr"]:
+                add("info", s, f"{lvl['name']} logo {word} ({lvl['dist_atr']:.1f} ATR M5 de distância).", "level")
         sa = r.get("spread_atr")
         if sa is not None and sa >= th["spread_atr_high"]:
             add("serious", s, f"spread = {sa*100:.0f}% do ATR M5: custo alto para scalping agora.", "cost")
         imb, n = r.get("flow_imbalance"), r.get("flow_n") or 0
         if imb is not None and abs(imb) >= th["flow_imbalance"] and n >= th["flow_min_n"]:
             lado = "comprador" if imb > 0 else "vendedor"
-            tipo = "agressão real" if r.get("flow_mode") == "real" else "proxy de ticks"
-            add("info", s, f"fluxo {lado} {abs(imb)*100:.0f}% nos últimos 5 min ({tipo}, n={n}).", "flow")
+            tipo = f"agressão real, {r.get('flow_source')}" if r.get("flow_mode") == "real" else "proxy de ticks"
+            add("info", s, f"fluxo {lado} {abs(imb)*100:.0f}% nos últimos 5 min ({tipo}).", "flow")
         bb, bs = r.get("big_buy"), r.get("big_sell")
         if bb is not None and bs is not None and (bb + bs) >= 3 and abs(bb - bs) >= 3:
             lado = "compra" if bb > bs else "venda"
             add("warning", s, f"lotes grandes concentrados na {lado}: {bb} compra × {bs} venda (5 min).", "flow")
+        d = r.get("derivatives") or {}
+        fr = d.get("funding_rate")
+        if fr is not None and abs(fr) >= th["funding_extreme"]:
+            lado = "comprados pagando caro (excesso de alavancagem na compra)" if fr > 0 else "vendidos pagando (excesso na venda)"
+            add("warning", s, f"funding {fr*100:.3f}%/8h: {lado}.", "derivatives")
+        oi = d.get("oi_change_15m_pct")
+        if oi is not None and abs(oi) >= th["oi_jump_pct"]:
+            add("info", s, f"open interest {oi:+.1f}% em 15 min ({'posições abrindo' if oi > 0 else 'posições fechando/liquidando'}).", "derivatives")
     order = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
     alerts.sort(key=lambda a: order[a["level"]])
     return alerts

@@ -26,6 +26,7 @@ def test_pip_size():
     assert lm.pip_size(5, 0.00001) == (pytest.approx(0.0001), "pips")
     assert lm.pip_size(3, 0.001) == (pytest.approx(0.01), "pips")
     assert lm.pip_size(2, 0.01) == (0.01, "pts")
+    assert lm.pip_size(2, 0.01, fx=False) == (1.0, "pts")  # índices/ouro/BTC: 1 ponto = 1,00 do preço
 
 
 def test_preco_de_24h_atras_usa_candle_ja_fechado():
@@ -143,3 +144,61 @@ def test_alertas_nao_sugerem_compra_ou_venda():
     text = " ".join(a["text"].lower() for a in al)
     assert "compre" not in text and "venda agora" not in text
     assert al[0]["level"] == "serious"  # ordenado por gravidade
+
+
+def test_niveis_do_dia_anterior_overnight_e_faixa_de_abertura():
+    # dia anterior: 10:00-11:00; dia atual começa 11:00, pregão abre 12:00
+    idx = pd.date_range("2026-12-09 10:00", "2026-12-09 12:55", freq="5min", tz=UTC)
+    price = np.concatenate([np.linspace(100, 110, 12), np.linspace(108, 104, 12), [120, 121, 119, 118] + [115] * 8])
+    m5 = pd.DataFrame({"open": price, "high": price + 0.5, "low": price - 0.5, "close": price, "tick_volume": 1.0}, index=idx)
+    day0 = datetime(2026, 12, 9, 11, 0, tzinfo=UTC)
+    now = datetime(2026, 12, 9, 13, 0, tzinfo=UTC)
+    kl = lm.key_levels(m5, now, day0, datetime(2026, 12, 9, 10, 0, tzinfo=UTC), datetime(2026, 12, 9, 12, 0, tzinfo=UTC), 15, True, 115.0)
+    lv = {l["name"]: l["price"] for l in kl["levels"]}
+    assert lv["PDH"] == 110.5 and lv["PDL"] == 99.5 and lv["PDC"] == 110
+    assert lv["ONH"] == pytest.approx(108.5) and lv["ONL"] == pytest.approx(103.5)
+    assert lv["ORH"] == 121.5 and lv["ORL"] == 118.5  # 3 candles de 5 min a partir das 12:00
+    assert kl["day_open"] == 108
+    near = lm.nearest_levels(kl["levels"], 115.0, 2.0)
+    assert near["above"]["name"] == "ORL" and near["above"]["dist_atr"] == pytest.approx(1.75)
+    assert near["below"]["name"] in ("VWAP dia", "PDH")
+
+
+def test_faixa_de_abertura_so_aparece_depois_de_formada():
+    idx = pd.date_range("2026-12-09 11:00", "2026-12-09 12:05", freq="5min", tz=UTC)
+    m5 = pd.DataFrame({"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "tick_volume": 1.0}, index=idx)
+    kl = lm.key_levels(m5, datetime(2026, 12, 9, 12, 10, tzinfo=UTC), datetime(2026, 12, 9, 11, tzinfo=UTC),
+                       datetime(2026, 12, 8, 11, tzinfo=UTC), datetime(2026, 12, 9, 12, tzinfo=UTC), 15, True, 1.0)
+    assert "ORH" not in {l["name"] for l in kl["levels"]}
+
+
+def test_estatistica_do_dia_e_limite_de_perda():
+    closed = [{"pnl": 20}, {"pnl": -10}, {"pnl": -15}, {"pnl": -12}]
+    st = lm.account_day_stats(closed, floating=-5, daily_loss_limit=20, max_trades=4)
+    assert st["trades"] == 4 and st["wins"] == 1 and st["losses"] == 3
+    assert st["net"] == -17 and st["net_with_floating"] == -22
+    assert st["loss_streak"] == 3 and st["max_drawdown"] == -37
+    assert st["limit_hit"] and st["max_trades_hit"]
+    assert st["payoff"] == pytest.approx(20 / (37 / 3))
+    vazio = lm.account_day_stats([], floating=None)
+    assert vazio["win_rate"] is None and not vazio["limit_hit"]
+
+
+def test_alerta_critico_quando_estoura_o_limite():
+    acc = {"day": lm.account_day_stats([{"pnl": -60}], 0.0, daily_loss_limit=50)}
+    al = lm.build_alerts([], {"events": []}, account=acc)
+    assert al[0]["level"] == "critical" and al[0]["kind"] == "account"
+
+
+def test_periodo_hmr_absoluto_e_semanal():
+    now = datetime(2026, 12, 10, 13, 0, tzinfo=UTC)  # quinta
+    assert lm.hmr_window({"event_type": "regular", "start_time": "2026-12-10 13:25:00", "end_time": "2026-12-10 13:40:00"}, now) == (
+        datetime(2026, 12, 10, 13, 25, tzinfo=UTC), datetime(2026, 12, 10, 13, 40, tzinfo=UTC))
+    assert lm.hmr_window({"event_type": "regular", "start_time": "2026-12-09 13:25:00", "end_time": "2026-12-09 13:40:00"}, now) is None
+    st, en = lm.hmr_window({"event_type": "periodic", "start_time": "Fri, 13:20:00", "end_time": "Fri, 13:45:00"}, now)
+    assert st == datetime(2026, 12, 11, 13, 20, tzinfo=UTC)
+    st, en = lm.hmr_window({"event_type": "periodic", "start_time": "Thu, 12:50:00", "end_time": "Thu, 13:10:00"}, now)
+    assert st <= now < en
+    al = lm.build_alerts([], {"events": []}, hmr=[{"event_type": "periodic", "start_time": "Thu, 12:50:00", "end_time": "Thu, 13:10:00",
+                                                    "instruments": ["XAUUSD"], "leverage": "1:200"}], now=now)
+    assert al[0]["level"] == "critical" and al[0]["kind"] == "news"

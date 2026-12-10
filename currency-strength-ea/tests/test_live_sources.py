@@ -1,0 +1,159 @@
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src import crypto_flow as cf
+from src.live_assets import PROFILES, resolve_symbol
+from src.live_engine import day_bounds
+
+UTC = timezone.utc
+
+
+def test_resolve_nomes_da_exness_com_e_sem_sufixo():
+    disponiveis = ["USTECm", "US30m", "US500m", "JP225m", "XAUUSDm", "BTCUSDm", "USOILm", "UKOILm", "EURUSDm"]
+    assert resolve_symbol("USTEC", disponiveis) == "USTECm"
+    assert resolve_symbol("UKOIL", ["UKOIL", "XBRUSD"]) == "UKOIL"
+    assert resolve_symbol("USTEC", ["NAS100"]) == "NAS100"
+    assert resolve_symbol("JP225", ["US30"]) is None
+
+
+def test_dia_dos_indices_comeca_18h_ny_e_pregao_abre_930():
+    seg = datetime(2026, 12, 14, 16, 0, tzinfo=UTC)  # segunda 11:00 NY
+    start, prev, cash = day_bounds(PROFILES["USTEC"], seg)
+    assert start == datetime(2026, 12, 13, 23, 0, tzinfo=UTC)
+    assert prev == datetime(2026, 12, 10, 23, 0, tzinfo=UTC)  # dia de sexta começou quinta 18h
+    assert cash == datetime(2026, 12, 14, 14, 30, tzinfo=UTC)
+
+
+def test_dia_do_jp225_comeca_na_sessao_noturna_de_osaka():
+    now = datetime(2026, 12, 10, 3, 0, tzinfo=UTC)  # quinta 12:00 em Tóquio
+    start, _, cash = day_bounds(PROFILES["JP225"], now)
+    assert start == datetime(2026, 12, 9, 8, 0, tzinfo=UTC)   # quarta 17:00 JST
+    assert cash == datetime(2026, 12, 10, 0, 0, tzinfo=UTC)   # quinta 09:00 JST
+
+
+def test_btc_dia_utc_e_faixa_de_abertura_em_ny():
+    now = datetime(2026, 12, 12, 20, 0, tzinfo=UTC)  # sábado
+    start, prev, cash = day_bounds(PROFILES["BTCUSD"], now)
+    assert start == datetime(2026, 12, 12, 0, 0, tzinfo=UTC) and prev == datetime(2026, 12, 11, 0, 0, tzinfo=UTC)
+    assert cash == datetime(2026, 12, 12, 14, 30, tzinfo=UTC)
+
+
+def test_fluxo_okx_por_valor_e_baleias():
+    now = 1_000_000
+    trades = [(now - 10_000, "buy", 300_000.0), (now - 9_000, "sell", 50_000.0), (now - 8_000, "sell", 150_000.0), (now - 400_000, "buy", 1e6)]
+    f = cf.flow_from_trades(trades, now, 300, big_threshold=100_000)
+    assert f["delta_usd"] == 100_000 and f["n"] == 3
+    assert f["imbalance"] == pytest.approx(100_000 / 500_000)
+    assert (f["big_buy"], f["big_sell"]) == (1, 1)
+
+
+def test_livro_so_conta_perto_do_preco():
+    bids = [["99.9", "5"], ["90", "100"]]
+    asks = [["100.1", "1"], ["120", "100"]]
+    assert cf.book_imbalance(bids, asks, 100.0) == pytest.approx((5 - 1) / 6)
+
+
+def test_volume_relativo_em_dolar_mesmo_horario():
+    day = 86_400_000
+    c = [(t * day, 100.0) for t in range(0, 6)] + [(6 * day, 300.0)]
+    r = cf.rvol_by_slot(c)
+    assert r["rvol"] == pytest.approx(3.0) and r["days"] == 6
+    assert cf.rvol_by_slot(c[-3:])["rvol"] is None
+
+
+def test_assinatura_exness_confere_com_a_chave_publica():
+    pytest.importorskip("cryptography")
+    import base64
+    import json
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    from src.exness_api import EMPTY_BODY_HASH, Signer, body_hash, load_private_key
+
+    assert body_hash(b"") == EMPTY_BODY_HASH  # valor publicado na documentação
+    k = Ed25519PrivateKey.generate()
+    seed = k.private_bytes_raw() if hasattr(k, "private_bytes_raw") else None
+    pub = k.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    hexkey = (seed + pub).hex()
+    key = load_private_key(hexkey)
+    h = Signer("exnsk-teste", key).headers("GET", "/v1/trading/access-point?account_id=123", ts_ms=1773656070123)
+    pad = lambda s: s + "=" * (-len(s) % 4)
+    data = base64.urlsafe_b64decode(pad(h["EXN-DATA"]))
+    payload = json.loads(data)
+    assert payload == {"api_key": "exnsk-teste", "idempotency_key": "", "timestamp": 1773656070123, "sign_version": 1,
+                       "method": "GET", "path": "/v1/trading/access-point?account_id=123", "body_hash": EMPTY_BODY_HASH}
+    assert h["EXN-TIMESTAMP"] == "1773656070123" and h["EXN-IDEMPOTENCY-KEY"] == "" and "=" not in h["EXN-SIGN"]
+    k.public_key().verify(base64.urlsafe_b64decode(pad(h["EXN-SIGN"])), data)  # levanta exceção se inválida
+    with pytest.raises(ValueError):
+        load_private_key((seed + bytes(32)).hex())  # metade pública não bate
+
+
+class FakeExness:
+    """Responde no formato do contrato oficial (trading.public.yaml)."""
+
+    def __init__(self):
+        self.calls = []  # instantes, como no cliente real
+        self.log = []
+        self.now = datetime.now(UTC).replace(second=0, microsecond=0)
+
+    def account(self):
+        return {"account_id": "123", "create_date": "2024-01-01", "settings": {"currency": "USD", "leverage": "1:500"}}
+
+    def limits(self):
+        return {"limits": {"rest": {"methods": [{"api_operation_id": "getCandleHistory", "limits": {"max_candles_per_request": 500}}]}}}
+
+    def instruments(self):
+        return ["XAUUSDm", "BTCUSDm", "USOILm", "UKOILm", "EURUSDm"]
+
+    def conditions(self, inst):
+        return {"instrument": inst, "description": "Gold", "point_digits": 3, "contract_size": "100", "volume_min": "0.01", "volume_step": "0.01", "volume_max": "200"}
+
+    def candles(self, inst, tf, frm, count=None, to=None, price_type="bid"):
+        from datetime import timedelta
+        self.log.append((tf, count))
+        step = {"M1": 60, "M5": 300, "H1": 3600, "S5": 5}[tf]
+        n = abs(count or 1)
+        if count and count < 0:
+            end = frm.replace(second=0, microsecond=0)
+            times = [end - timedelta(seconds=step * (n - i)) for i in range(n)]
+        else:
+            times = [frm + timedelta(seconds=step * i) for i in range(min(n, 3))]
+        if price_type == "both":
+            return [{"time": t.isoformat(), "bid": {"close": 2650.0}, "ask": {"close": 2650.2}} for t in times]
+        return [{"time": t.isoformat(), "open": 2650.0, "high": 2651.0, "low": 2649.0, "close": 2650.5, "volume": 10} for t in times]
+
+    def snapshot(self):
+        return {"orders": [], "positions": [{"position_id": "9", "direction": "buy", "instrument": "XAUUSDm", "volume": "0.10", "open_price": "2649.00",
+                                             "state": "open", "create_time": "2026-12-10T10:00:00+00:00", "commission": "-0.70", "swap": "0"}],
+                "account_state": {"balance": "1000.00", "equity": "1012.00", "used_margin": "53.00"}}
+
+    def deals(self, frm, to=None):
+        t = datetime.now(UTC).isoformat()
+        return [{"event_time": t, "deal": {"deal_id": "1", "position_id": "5", "type": "open", "instrument": "XAUUSDm", "create_time": t, "commission": "-0.70", "profit": {"amount": "0"}}},
+                {"event_time": t, "deal": {"deal_id": "2", "position_id": "5", "type": "close", "instrument": "XAUUSDm", "create_time": t, "commission": "-0.70", "profit": {"amount": "25.40"}}},
+                {"event_time": t, "deal": {"deal_id": "3", "type": "balance", "create_time": t, "profit": {"amount": "500"}}}]
+
+
+def test_fonte_exness_monta_snapshot_com_o_contrato_oficial():
+    from src.live_engine import Engine
+    from src.live_source import ExnessSource
+
+    src = ExnessSource(FakeExness())
+    src.resolve = lambda keys, suffix="": {k: resolve_symbol(k, src.client.instruments()) for k in keys}  # sem WebSocket no teste
+    eng = Engine(src, ["XAUUSD", "USTEC"])
+    assert eng.missing == ["USTEC"]  # API não cobre índices
+    snap = eng.snapshot()
+    row = snap["rows"][0]
+    assert row["key"] == "XAUUSD" and "error" not in row
+    assert row["bid"] == 2650.0 and row["ask"] == 2650.2 and row["unit"] == "pts"
+    assert src.max_candles == 500 and all(abs(c or 0) <= 500 for _, c in src.client.log)
+    acc = snap["account"]
+    assert acc["state"]["floating"] == pytest.approx(12.0)
+    assert acc["day"]["trades"] == 1 and acc["day"]["net"] == pytest.approx(25.40 - 1.40)  # comissão de entrada e saída
+    assert acc["positions"][0]["profit"] == pytest.approx((2650.0 - 2649.0) * 0.10 * 100 - 0.70)

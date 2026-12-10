@@ -12,5 +12,9 @@ numpy
 pandas
 scipy
 
+# Dashboard ao vivo: assinatura Ed25519 e WebSockets da Exness Trader API
+cryptography
+websocket-client
+
 # Testes (rodam em qualquer SO, não dependem do MetaTrader5 nem de rede)
 pytest
