@@ -167,7 +167,7 @@ pip install -r requirements.txt
 python -m scripts.live_dashboard --daily-loss 50 --max-trades 10
 ```
 
-No Mac use Python 3.10 ou mais novo (instalador do python.org) num ambiente virtual:
+No Mac há atalhos: `bash mac/instalar.sh` (uma vez: ambiente, pacotes, pasta protegida da chave e dados da conta em `~/.exness/config.sh`) e `bash mac/abrir_painel.sh` (testa a conexão e abre o painel no navegador). Sem os atalhos: use Python 3.10 ou mais novo (instalador do python.org) num ambiente virtual:
 `python3 -m venv .venv && source .venv/bin/activate`, e então os comandos acima. O pacote
 MetaTrader5 só é instalado no Windows.
 
