@@ -21,7 +21,7 @@ import pandas as pd
 
 from src import live_clock as clock
 from src import live_metrics as lm
-from src.live_assets import PROFILES, profile_for
+from src.live_assets import profile_for, usd_per_quote
 
 UTC = timezone.utc
 
@@ -71,7 +71,8 @@ class Engine:
         self.sym_to_key = {s: k for k, s in self.watch}
         self.slow_every_s = slow_every_s
         self.thresholds = thresholds or {}
-        self.crypto = crypto_flow
+        # {ativo: OKXFlow}; aceita um OKXFlow solto (BTC) por compatibilidade
+        self.crypto = crypto_flow if isinstance(crypto_flow, dict) else ({"BTCUSD": crypto_flow} if crypto_flow is not None else {})
         self.daily_loss_limit = daily_loss_limit
         self.max_trades = max_trades
         self.account_day_tz = account_day_tz
@@ -102,7 +103,7 @@ class Engine:
             return row
         bid, ask = t["bid"], t["ask"]
         price = (bid + ask) / 2
-        pip, unit = lm.pip_size(info["digits"], info["point"], fx=key not in PROFILES)
+        pip, unit = lm.pip_size(info["digits"], info["point"], fx=prof.asset_class == "moeda")
         spread = ask - bid if bid and ask else None
 
         ref24 = lm.price_at_or_before(m1, now - timedelta(hours=24))
@@ -158,10 +159,12 @@ class Engine:
             "hourly_profile": slow.get("profile"),
             "spark": [float(v) for v in spark.to_numpy()],
             "spark_start_utc": spark.index[0] if len(spark) else None,
-            "lot": {k: info[k] for k in ("tick_size", "tick_value", "volume_min", "volume_step", "volume_max", "contract_size")},
+            "lot": {**{k: info[k] for k in ("tick_size", "tick_value", "volume_min", "volume_step", "volume_max", "contract_size")},
+                    "tick_value": info["tick_value"] * (usd_per_quote(s, price) if info.get("tick_value_in_quote") else 1.0)},
         })
-        if key == "BTCUSD" and self.crypto is not None:
-            c = self.crypto.snapshot()
+        flow = self.crypto.get(key)
+        if flow is not None:
+            c = flow.snapshot()
             row.update({
                 "flow_mode": "real", "flow_source": c["source"], "flow_imbalance": c["flow_imbalance"],
                 "flow_imbalance_1m": c["flow_imbalance_1m"], "flow_delta": c["flow_delta"], "flow_n": c["flow_n"],

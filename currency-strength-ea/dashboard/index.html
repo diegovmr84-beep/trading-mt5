@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Painel de scalping — índices, ouro, petróleo, BTC</title>
+<title>Painel de scalping — metais, Brent, cripto, moedas</title>
 <style>
 :root {
   color-scheme: dark;
@@ -142,14 +142,14 @@ details summary { cursor: pointer; color: var(--text-secondary); }
         <thead><tr>
           <th data-k="key">Ativo</th>
           <th data-k="price" title="Preço médio (bid+ask)/2">Preço</th>
-          <th data-k="change_day" title="Variação desde a abertura do dia do ativo (índices/ouro/petróleo: 18h de NY; JP225: 17h de Tóquio; BTC: 0h UTC). Abaixo: últimas 24h corridas.">Δ dia</th>
+          <th data-k="change_day" title="Variação desde a abertura do dia do ativo (metais/petróleo/índices: 18h de NY; moedas: 17h de NY; JP225: 17h de Tóquio; cripto: 0h UTC). Abaixo: últimas 24h corridas.">Δ dia</th>
           <th data-k="exhaustion_pct" title="Percentil do |Δ24h| atual no histórico do próprio ativo (~5 meses de H1). 90+ = movimento raro, esticado. Descritivo: não prevê reversão.">Exaustão 24h</th>
           <th data-k="vwap_flip_min" title="Lado do preço frente ao VWAP do dia e há quanto tempo está desse lado">Polaridade VWAP</th>
           <th data-k="near_atr" title="Nível-chave mais próximo acima (↑) e abaixo (↓), com a distância em ATR do M5. PDH/PDL/PDC = máx/mín/fech. do dia anterior; ONH/ONL = overnight; ORH/ORL = faixa dos 15 min iniciais do pregão principal.">Níveis próximos</th>
-          <th data-k="rvol" title="Volume dos últimos 15 min ÷ mediana do mesmo horário nos 20 dias anteriores. $ = volume financeiro real (BTC, OKX). Sem $ = tick volume da corretora.">Vol. relativo</th>
-          <th data-k="flow_imbalance" title="Saldo comprador−vendedor em 5 min. REAL = agressão de negócios (BTC via OKX). PROXY = ticks de cotação subindo vs caindo (CFD).">Fluxo 5 min</th>
+          <th data-k="rvol" title="Volume dos últimos 15 min ÷ mediana do mesmo horário nos 20 dias anteriores. $ = volume financeiro real (BTC/ETH, OKX). Sem $ = tick volume da corretora.">Vol. relativo</th>
+          <th data-k="flow_imbalance" title="Saldo comprador−vendedor em 5 min. REAL = agressão de negócios (BTC/ETH via OKX). PROXY = ticks de cotação subindo vs caindo (CFD e moedas).">Fluxo 5 min</th>
           <th data-k="move_5m_atr" title="Quanto o preço andou nos últimos 5 min, em ATRs de M5">Veloc. 5m</th>
-          <th data-k="atr_m5_pips" title="ATR(14) do M5 em pontos (1,00 do preço): tamanho típico de um candle de 5 min">ATR M5</th>
+          <th data-k="atr_m5_pips" title="ATR(14) do M5: em pips nas moedas, em pontos (1,00 do preço) nos demais. Tamanho típico de um candle de 5 min">ATR M5</th>
           <th data-k="spread_atr" title="Spread atual, seu peso no ATR M5 e o acerto mínimo para empatar num trade 1:1 com stop = 1 ATR M5 pagando esse spread (sem comissão). Acima de 25% do ATR o custo come boa parte de um scalp.">Spread · acerto</th>
         </tr></thead>
         <tbody></tbody>
@@ -175,7 +175,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
         <div class="tiny muted">Preço nas últimas 24h (fechamento a cada 10 min) com os níveis do dia · passe o mouse para ler</div>
         <svg id="spark" height="220" role="img" aria-label="Preço nas últimas 24 horas com níveis-chave"></svg>
         <div id="cvdWrap" style="display:none">
-          <div class="tiny muted" style="margin-top:8px">BTC · saldo agressor acumulado (CVD) nos últimos 30 min, em US$ — OKX perpétuo</div>
+          <div class="tiny muted" style="margin-top:8px"><span class="cryptoName">BTC</span> · saldo agressor acumulado (CVD) nos últimos 30 min, em US$ — OKX perpétuo</div>
           <svg id="cvd" height="80" role="img" aria-label="CVD de 30 minutos"></svg>
         </div>
         <div class="tiny muted" style="margin-top:8px">Movimento típico por hora do dia (UTC) — mediana de |retorno| do M5, em bps · barra cheia = hora atual</div>
@@ -185,7 +185,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
         <div class="tiny muted" style="margin-bottom:4px">Níveis-chave (distância em ATR M5)</div>
         <table class="lvtab" id="lvTab"></table>
         <div id="derivBox" style="display:none; margin-top:12px">
-          <div class="tiny muted" style="margin-bottom:4px">BTC derivativos (OKX, público)</div>
+          <div class="tiny muted" style="margin-bottom:4px"><span class="cryptoName">BTC</span> derivativos (OKX, público)</div>
           <dl class="kv" id="derivKv"></dl>
         </div>
         <dl class="kv" id="dKv" style="margin-top:12px"></dl>
@@ -193,7 +193,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
       <div class="calc">
         <div class="tiny muted" style="margin-bottom:6px">Calculadora de lote (arredonda para baixo)</div>
         <label><span>Risco por trade (moeda da conta)</span><input id="risk" type="number" min="0" step="1" value="50"></label>
-        <label><span>Stop (pontos)</span><input id="stopPips" type="number" min="0" step="0.01"></label>
+        <label><span>Stop (<span id="stopUnit">pontos</span>)</span><input id="stopPips" type="number" min="0" step="0.01"></label>
         <label><span>Comissão ida+volta por lote</span><input id="comm" type="number" min="0" step="0.5" value="0"></label>
         <dl class="kv" style="margin-top:4px">
           <dt>Lote</dt><dd class="big num" id="lotOut">—</dd>
@@ -215,7 +215,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
   <div class="foot">
     <details>
       <summary>O que cada número é (e o que não é)</summary>
-      <p><b>Fluxo de grandes players</b>: índices, ouro e petróleo da Exness são CFDs; o feed só tem bid/ask, sem negócios. Ali o fluxo é PROXY (ticks de cotação subindo vs caindo) e o volume é tick volume. O fluxo de agressão real desses ativos está nos futuros da CME (NQ, ES, YM, GC, CL), cujo dado é pago. Para o <b>BTC</b> o painel usa dado público da OKX (perpétuo): agressão real, negócios grandes, funding, open interest e livro. <b>Exaustão</b>, <b>polaridade</b> e <b>níveis</b> descrevem o momento; não são sinais validados. <b>HMR</b> são os períodos em que a própria Exness reduz a alavancagem por causa de notícia forte: o painel os mostra quando a fonte é a API da Exness.</p>
+      <p><b>Fluxo de grandes players</b>: metais, petróleo e moedas da Exness são CFDs; o feed só tem bid/ask, sem negócios. Ali o fluxo é PROXY (ticks de cotação subindo vs caindo) e o volume é tick volume. Moedas não têm volume centralizado; o fluxo de agressão real de metais e petróleo está nos futuros da CME/ICE (GC, SI, BZ), cujo dado é pago. Para <b>BTC e ETH</b> o painel usa dado público da OKX (perpétuo): agressão real, negócios grandes, funding, open interest e livro. <b>Exaustão</b>, <b>polaridade</b> e <b>níveis</b> descrevem o momento; não são sinais validados. <b>HMR</b> são os períodos em que a própria Exness reduz a alavancagem por causa de notícia forte: o painel os mostra quando a fonte é a API da Exness.</p>
     </details>
     <div id="genInfo"></div>
   </div>
@@ -271,7 +271,7 @@ function renderClock(c) {
     return `<div class="ev ${cls}" title="${esc(e.note)}"><span class="t num">${m < 0 ? `há ${-m} min` : `em ${fmtMin(m)}`}</span><span>${esc(e.label)} <span class="muted tiny">${hhmm(e.utc)}</span> <span class="as">${esc(e.assets.join(" · "))}</span></span></div>`;
   }).join("");
   const flags = [c.rollover ? `<span class="badge" style="color:var(--serious);border-color:var(--serious)">▲ Pausa/rollover</span>` : "",
-    c.fx_closed ? `<span class="badge" style="color:var(--critical);border-color:var(--critical)">■ Fim de semana (só BTC)</span>` : ""].join(" ");
+    c.fx_closed ? `<span class="badge" style="color:var(--critical);border-color:var(--critical)">■ Fim de semana (só cripto)</span>` : ""].join(" ");
   $("#sessions").innerHTML = sess + `<div class="sess"><div class="name"><span>Próximos horários</span><span>${flags}</span></div><div class="events">${evs || '<span class="muted">nenhum nas próximas 24h</span>'}</div></div>`;
   renderTimeline(c);
 }
@@ -300,7 +300,7 @@ function cell(r, k) {
   const d = r.digits ?? 2;
   switch (k) {
     case "key": return `<span class="sym">${esc(r.key)}</span>${r.quote_age_s > 120 ? `<span class="sub lvl-serious">▲ cotação parada ${fmtMin(r.quote_age_s / 60)}</span>` : `<span class="sub">${esc(r.label || "")}</span>`}`;
-    case "price": { const p = prevPrice[r.symbol]; const cls = p === undefined || p === r.price ? "" : r.price > p ? "flash-up" : "flash-down"; return `<span class="num ${cls}">${fmt(r.price, Math.min(d, 3))}</span>`; }
+    case "price": { const p = prevPrice[r.symbol]; const cls = p === undefined || p === r.price ? "" : r.price > p ? "flash-up" : "flash-down"; return `<span class="num ${cls}">${fmt(r.price, r.unit === "pips" ? d : Math.min(d, 3))}</span>`; }
     case "change_day": return `<span class="num ${r.change_day > 0 ? "up" : r.change_day < 0 ? "down" : ""}">${sgn(r.change_day)}%</span><span class="sub num">24h ${sgn(r.change_24h)}%</span>`;
     case "exhaustion_pct": { const p = r.exhaustion_pct; if (p === null || p === undefined) return "—"; const hot = p >= 90; return `<span class="num ${hot ? "lvl-warning" : ""}">${hot ? "▲ " : ""}p${fmt(p, 0)}</span><span class="meter ${hot ? "hot" : ""}"><i style="width:${p}%"></i></span><span class="sub num">z ${sgn(r.exhaustion_z, 1)}</span>`; }
     case "vwap_flip_min": { if (!r.vwap_side) return "—"; const up = r.vwap_side > 0, recent = r.vwap_flip_min !== null && r.vwap_flip_min <= 15; return `<span class="${up ? "up" : "down"}">${up ? "▲ acima" : "▼ abaixo"}</span><span class="sub ${recent ? "lvl-warning" : ""}">${r.vwap_flip_min === null ? "o dia todo" : (recent ? "cruzou há " : "há ") + fmtMin(r.vwap_flip_min)}</span>`; }
@@ -404,6 +404,7 @@ function renderDetail(force) {
   const dv = r.derivatives;
   $("#derivBox").style.display = dv ? "block" : "none";
   $("#cvdWrap").style.display = r.cvd_30m ? "block" : "none";
+  document.querySelectorAll(".cryptoName").forEach((e) => { e.textContent = (r.key || "").replace(/USD$/, ""); });
   if (dv) {
     const nf_ = dv.next_funding_utc ? fmtMin((Date.parse(dv.next_funding_utc) - Date.now()) / 60000) : "—";
     $("#derivKv").innerHTML = [
@@ -424,7 +425,7 @@ function renderDetail(force) {
     ["Pregão principal abre", r.cash_open_utc ? new Date(r.cash_open_utc).toLocaleString("pt-BR", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "—"],
     ["Exaustão (percentil · z)", r.exhaustion_pct === null ? "—" : `p${fmt(r.exhaustion_pct, 0)} · ${sgn(r.exhaustion_z, 2)}`],
     ["Fluxo 5 min · 1 min", `${sgn((r.flow_imbalance ?? 0) * 100, 0)}% · ${sgn((r.flow_imbalance_1m ?? 0) * 100, 0)}% (${r.flow_mode === "real" ? "REAL, " + esc(r.flow_source) : "PROXY"})`],
-    ["ATR M5 · spread", `${fmt(r.atr_m5_pips, autoD(r.atr_m5_pips))} · ${fmt(r.spread_pips, autoD(r.spread_pips))} pts`],
+    ["ATR M5 · spread", `${fmt(r.atr_m5_pips, autoD(r.atr_m5_pips))} · ${fmt(r.spread_pips, autoD(r.spread_pips))} ${esc(r.unit || "pts")}`],
   ].map(([k, v]) => `<dt>${k}</dt><dd class="num">${v}</dd>`).join("");
   renderSpark(r); renderProfile(r); if (r.cvd_30m) renderCvd(r); calc();
 }
@@ -495,6 +496,7 @@ function calc() {
   const r = snap && snap.rows.find((x) => x.symbol === selected); if (!r || r.error) return;
   const risk = parseFloat($("#risk").value), stopP = parseFloat($("#stopPips").value), comm = parseFloat($("#comm").value) || 0;
   const L = r.lot, stop = stopP * r.pip;
+  $("#stopUnit").textContent = r.unit === "pips" ? "pips" : "pontos";
   const cur = snap.account?.state?.currency || snap.account_info?.currency;
   $("#calcNote").textContent = cur && cur !== "USD" && snap.source === "Exness API" ? `Conta em ${cur}: o valor do ponto foi calculado em USD; confira no MT5.` : "Stop padrão = 1 ATR M5.";
   if (!(risk > 0) || !(stop > 0) || !L || !(L.tick_size > 0) || !(L.tick_value > 0)) { ["#lotOut", "#rplOut", "#beOut"].forEach((s) => $(s).textContent = "—"); return; }

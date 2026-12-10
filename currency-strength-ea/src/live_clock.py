@@ -126,10 +126,10 @@ class Session:
 
 
 SESSIONS: list[Session] = [
-    Session("tokyo", "Tóquio (ações)", "TKY", (9, 0), (15, 30), note="Nikkei à vista; JP225 mais líquido"),
-    Session("london", "Londres", "LON", (8, 0), (16, 30), note="ouro (LBMA), Brent"),
-    Session("ny_cash", "NY à vista", "NY", (9, 30), (16, 0), note="USTEC/US30/US500 com volume máximo"),
-    Session("cme_break", "Pausa CME", "NY", (17, 0), (18, 0), weekdays=(0, 1, 2, 3), note="índices, ouro e petróleo param; spread abre"),
+    Session("tokyo", "Tóquio (ações)", "TKY", (9, 0), (15, 30), note="iene e dólar australiano; Nikkei à vista"),
+    Session("london", "Londres", "LON", (8, 0), (16, 30), note="moedas europeias, metais (LBMA), Brent"),
+    Session("ny_cash", "NY à vista", "NY", (9, 30), (16, 0), note="ações dos EUA; sobreposição com Londres até 16:30 de Londres"),
+    Session("cme_break", "Pausa CME", "NY", (17, 0), (18, 0), weekdays=(0, 1, 2, 3), note="metais, petróleo e índices param; spread abre"),
 ]
 
 
@@ -146,28 +146,39 @@ class Event:
 
 INDICES = ("USTEC", "US30", "US500")
 ENERGY = ("USOIL", "UKOIL")
+METALS = ("XAUUSD", "XAGUSD")
+CRYPTO = ("BTCUSD", "ETHUSD")
+FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF")
+FX_EU = ("EURUSD", "GBPUSD", "USDCHF")
 
 EVENTS: list[Event] = [
-    Event("jp_open", "Abertura Tóquio", "TKY", (9, 0), "Nikkei à vista abre", ("JP225",)),
+    Event("jp_open", "Abertura Tóquio", "TKY", (9, 0), "Nikkei à vista abre; iene e AUD ganham liquidez", ("JP225", "USDJPY", "AUDUSD")),
+    Event("tokyo_fix", "Fix de Tóquio 09:55", "TKY", (9, 55), "fix dos bancos japoneses; fluxo de importadores no USDJPY", ("USDJPY",)),
     Event("jp_close", "Fechamento Tóquio", "TKY", (15, 30), "fim do pregão à vista", ("JP225",)),
-    Event("london_open", "Abertura Londres", "LON", (8, 0), "liquidez europeia entra", ("XAUUSD", "UKOIL", "JP225") + INDICES),
+    Event("frankfurt_open", "Abertura Frankfurt", "LON", (7, 0), "primeira liquidez europeia; começa a sair da faixa da Ásia", FX_EU),
+    Event("london_open", "Abertura Londres", "LON", (8, 0), "liquidez europeia entra", METALS + ("UKOIL", "JP225") + INDICES + FX),
     Event("lbma_am", "Fixing do ouro (LBMA AM)", "LON", (10, 30), "leilão de referência do ouro", ("XAUUSD",)),
-    Event("comex_open", "Abertura COMEX (ouro)", "NY", (8, 20), "pregão principal do ouro", ("XAUUSD",)),
-    Event("us_data", "Dados EUA 08:30 ET", "NY", (8, 30), "horário de payroll, CPI, PPI, pedidos de seguro", ("*",)),
+    Event("lbma_silver", "Fixing da prata (LBMA)", "LON", (12, 0), "leilão de referência da prata", ("XAGUSD",)),
+    Event("comex_open", "Abertura COMEX (metais)", "NY", (8, 20), "pregão principal do ouro (08:20) e da prata (08:25)", METALS),
+    Event("us_data", "Dados EUA/Canadá 08:30 ET", "NY", (8, 30), "payroll, CPI, PPI, pedidos de seguro; dados do Canadá", ("*",)),
     Event("nymex_open", "Abertura NYMEX (WTI)", "NY", (9, 0), "pregão principal do petróleo", ENERGY),
-    Event("nyse_open", "Abertura NYSE", "NY", (9, 30), "maior volume do dia nos índices", INDICES + ("BTCUSD", "XAUUSD")),
+    Event("nyse_open", "Abertura NYSE", "NY", (9, 30), "maior volume do dia nas ações e índices; cripto reage", INDICES + CRYPTO + METALS),
     Event("us_data_10", "Dados EUA 10:00 ET", "NY", (10, 0), "ISM, confiança, JOLTS", ("*",)),
+    Event("ny_cut", "Vencimento de opções FX (NY cut)", "NY", (10, 0), "opções de moeda vencem; preço pode grudar nos strikes", FX),
     Event("eia", "Estoques EIA (petróleo)", "NY", (10, 30), "estoques oficiais de petróleo, quartas", ENERGY, (2,)),
     Event("lbma_pm", "Fixing do ouro (LBMA PM)", "LON", (15, 0), "leilão de referência do ouro", ("XAUUSD",)),
-    Event("fomc", "Horário FOMC 14:00 ET", "NY", (14, 0), "só em dia de reunião do Fed (8 por ano)", INDICES + ("XAUUSD", "BTCUSD"), (2,)),
+    Event("wm_fix", "Fix WM/Reuters 16:00 Londres", "LON", (16, 0), "referência de fundos; picos de volume em moedas", FX + METALS),
+    Event("london_close", "Fechamento Londres", "LON", (16, 30), "liquidez europeia sai; moedas costumam perder ritmo", FX_EU),
+    Event("fomc", "Horário FOMC 14:00 ET", "NY", (14, 0), "só em dia de reunião do Fed (8 por ano)", INDICES + METALS + CRYPTO + FX, (2,)),
     Event("wti_settle", "Liquidação WTI", "NY", (14, 30), "preço de ajuste do petróleo", ENERGY),
     Event("nyse_close", "Fechamento NYSE", "NY", (16, 0), "fim do pregão à vista", INDICES),
     Event("api", "Estoques API (petróleo)", "NY", (16, 30), "estimativa privada de estoques, terças", ENERGY, (1,)),
-    Event("cme_break", "Pausa CME 17:00 ET", "NY", (17, 0), "índices/ouro/petróleo param 1h; spread abre", INDICES + ENERGY + ("XAUUSD",), (0, 1, 2, 3, 4)),
+    Event("cme_break", "Pausa CME 17:00 ET", "NY", (17, 0), "índices/metais/petróleo param 1h; spread abre", INDICES + ENERGY + METALS, (0, 1, 2, 3, 4)),
+    Event("fx_rollover", "Rollover FX 17:00 ET", "NY", (17, 0), "virada do dia FX: swap cobrado, spread alarga por alguns minutos", FX, (0, 1, 2, 3, 4)),
     Event("brent_settle", "Liquidação Brent", "LON", (19, 30), "preço de ajuste do Brent (ICE)", ("UKOIL",)),
-    Event("funding_00", "Funding BTC 00:00 UTC", "UTC", (0, 0), "pagamento de funding dos perpétuos", ("BTCUSD",), EVERY_DAY),
-    Event("funding_08", "Funding BTC 08:00 UTC", "UTC", (8, 0), "pagamento de funding dos perpétuos", ("BTCUSD",), EVERY_DAY),
-    Event("funding_16", "Funding BTC 16:00 UTC", "UTC", (16, 0), "pagamento de funding dos perpétuos", ("BTCUSD",), EVERY_DAY),
+    Event("funding_00", "Funding cripto 00:00 UTC", "UTC", (0, 0), "pagamento de funding dos perpétuos", CRYPTO, EVERY_DAY),
+    Event("funding_08", "Funding cripto 08:00 UTC", "UTC", (8, 0), "pagamento de funding dos perpétuos", CRYPTO, EVERY_DAY),
+    Event("funding_16", "Funding cripto 16:00 UTC", "UTC", (16, 0), "pagamento de funding dos perpétuos", CRYPTO, EVERY_DAY),
 ]
 
 

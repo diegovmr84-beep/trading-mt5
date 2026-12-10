@@ -1,4 +1,4 @@
-"""Fluxo real do BTC a partir de dado PÚBLICO da OKX (perpétuo BTC-USDT-SWAP).
+"""Fluxo real de BTC e ETH a partir de dado PÚBLICO da OKX (perpétuos USDT).
 
 O BTCUSD da Exness é um CFD: o feed só tem bid/ask, sem negócios. Mas o preço
 do BTC é global, e o mercado de perpétuos é onde está o grosso do volume. A
@@ -31,7 +31,12 @@ import requests
 UTC = timezone.utc
 BASE = "https://www.okx.com"
 INST = "BTC-USDT-SWAP"
-CT_VAL = 0.01  # BTC por contrato (instruments: ctVal)
+# ativo do painel -> (perpétuo na OKX, moeda por contrato = ctVal, "lote grande" mínimo em US$)
+OKX_MARKETS = {
+    "BTCUSD": ("BTC-USDT-SWAP", 0.01, 100_000.0),
+    "ETHUSD": ("ETH-USDT-SWAP", 0.1, 50_000.0),
+}
+CT_VAL = OKX_MARKETS["BTCUSD"][1]
 
 
 def _num(x, default=None):
@@ -80,8 +85,10 @@ def rvol_by_slot(candles: list[tuple], min_days: int = 5) -> dict:
 
 
 class OKXFlow:
-    def __init__(self, inst: str = INST, min_big_usd: float = 100_000.0, session: requests.Session | None = None):
+    def __init__(self, inst: str = INST, min_big_usd: float = 100_000.0, session: requests.Session | None = None,
+                 ct_val: float | None = None):
         self.inst = inst
+        self.ct_val = ct_val if ct_val is not None else next((c for i, c, _ in OKX_MARKETS.values() if i == inst), CT_VAL)
         self.ccy = inst.split("-")[0]
         self.min_big_usd = min_big_usd
         self.http = session or requests.Session()
@@ -119,7 +126,7 @@ class OKXFlow:
             tid = int(t["tradeId"])
             if tid <= self.last_trade_id:
                 continue
-            new.append((int(t["ts"]), t["side"], float(t["sz"]) * CT_VAL * float(t["px"]), tid))
+            new.append((int(t["ts"]), t["side"], float(t["sz"]) * self.ct_val * float(t["px"]), tid))
         if not new:
             return
         new.sort(key=lambda x: x[3])
@@ -188,7 +195,7 @@ class OKXFlow:
 
     # -- laço --------------------------------------------------------------------------
     def start(self) -> None:
-        threading.Thread(target=self._run, daemon=True, name="okx-flow").start()
+        threading.Thread(target=self._run, daemon=True, name=f"okx-{self.ccy}").start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -243,7 +250,7 @@ class OKXFlow:
         rv = rvol_by_slot(c15)
         return {
             "status": self.status,
-            "source": "OKX perp",
+            "source": f"OKX perp {self.ccy}",
             "flow_mode": "real",
             "flow_imbalance": f5["imbalance"],
             "flow_imbalance_1m": f1["imbalance"],
@@ -269,3 +276,8 @@ class OKXFlow:
             },
             "errors": list(self.errors)[-3:],
         }
+
+
+def okx_flows_for(keys: list[str]) -> dict[str, "OKXFlow"]:
+    """Um coletor por ativo cripto da lista (não inicia as threads)."""
+    return {k: OKXFlow(inst, min_big_usd=big, ct_val=ct) for k, (inst, ct, big) in OKX_MARKETS.items() if k in keys}

@@ -157,3 +157,64 @@ def test_fonte_exness_monta_snapshot_com_o_contrato_oficial():
     assert acc["state"]["floating"] == pytest.approx(12.0)
     assert acc["day"]["trades"] == 1 and acc["day"]["net"] == pytest.approx(25.40 - 1.40)  # comissão de entrada e saída
     assert acc["positions"][0]["profit"] == pytest.approx((2650.0 - 2649.0) * 0.10 * 100 - 0.70)
+
+
+# --- metais, cripto e moedas (fonte padrão: Trader API, sem índices) ----------------
+
+def test_watchlist_padrao_sem_indices_e_com_moedas():
+    from src.live_assets import DEFAULT_WATCHLIST
+    assert not {"USTEC", "US30", "US500", "JP225"} & set(DEFAULT_WATCHLIST)
+    assert {"XAGUSD", "ETHUSD", "EURUSD", "USDJPY", "UKOIL"} <= set(DEFAULT_WATCHLIST)
+
+
+def test_moedas_usam_dia_fx_e_pips():
+    from src.live_assets import profile_for
+    from src import live_metrics as lm
+    p = profile_for("EURUSD")
+    assert p.asset_class == "moeda" and p.anchor[1] == (17, 0)
+    assert profile_for("EURGBP").asset_class == "moeda"  # par fora da lista
+    assert lm.pip_size(5, 0.00001, fx=True) == (0.0001, "pips")
+
+
+def test_conversao_da_moeda_cotada_para_usd():
+    from src.live_assets import usd_per_quote
+    assert usd_per_quote("USDJPYm", 150.0) == 1 / 150.0
+    assert usd_per_quote("EURUSDm", 1.08) == 1.0
+    assert usd_per_quote("XAUUSDm", 2600.0) == 1.0
+
+
+def test_okx_um_coletor_por_cripto():
+    from src.crypto_flow import okx_flows_for
+    f = okx_flows_for(["XAUUSD", "BTCUSD", "ETHUSD"])
+    assert set(f) == {"BTCUSD", "ETHUSD"}
+    assert f["ETHUSD"].inst == "ETH-USDT-SWAP" and f["ETHUSD"].ct_val == 0.1
+    assert f["BTCUSD"].ct_val == 0.01
+
+
+def test_engine_aplica_fluxo_real_no_eth():
+    from src.live_source import DemoSource
+    from src.live_engine import Engine
+
+    class FakeFlow:
+        def snapshot(self):
+            return {"source": "OKX perp ETH", "flow_imbalance": 0.4, "flow_imbalance_1m": 0.1, "flow_delta": 1e6, "flow_n": 50,
+                    "big_buy": 2, "big_sell": 0, "big_threshold": 5e4, "big_buy_usd": 2e5, "big_sell_usd": 0.0,
+                    "cvd_30m": [0.0] * 30, "derivatives": {}, "status": "ok", "errors": [], "missed_trades": 0,
+                    "rvol": 1.7, "vol_15m_usd": 3e7}
+
+    e = Engine(DemoSource(), ["ETHUSD", "USDJPY"], crypto_flow={"ETHUSD": FakeFlow()})
+    rows = {r["key"]: r for r in e.snapshot()["rows"]}
+    assert rows["ETHUSD"]["flow_mode"] == "real" and rows["ETHUSD"]["rvol_kind"] == "real"
+    assert rows["USDJPY"]["unit"] == "pips"
+    # valor do tick do USDJPY convertido de JPY para USD
+    lot = rows["USDJPY"]["lot"]
+    assert abs(lot["tick_value"] - 100000 * 0.001 / rows["USDJPY"]["price"]) < 1e-6
+
+
+def test_eventos_de_moedas_filtrados():
+    from datetime import datetime, timezone
+    from src import live_clock as lc
+    now = datetime(2026, 12, 9, 6, 0, tzinfo=timezone.utc)  # quarta
+    keys = {e["key"] for e in lc.upcoming_events(now, ["EURUSD"])}
+    assert {"frankfurt_open", "london_open", "ny_cut", "wm_fix"} <= keys
+    assert "eia" not in keys and "tokyo_fix" not in keys

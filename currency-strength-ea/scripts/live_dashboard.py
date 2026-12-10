@@ -2,13 +2,14 @@
 
 Uso:
 
-    python -m scripts.live_dashboard                   # MT5 aberto (Windows): todos os ativos
-    python -m scripts.live_dashboard --source exness   # Trader API: ouro, petróleo, BTC + conta
+    python -m scripts.live_dashboard                   # Trader API da Exness (padrão) + conta
+    python -m scripts.live_dashboard --source mt5      # MT5 aberto (Windows): inclui índices
     python -m scripts.live_dashboard --demo            # dado SINTÉTICO, só para ver a tela
 
-Ativos padrão: USTEC, US500, US30, JP225, XAUUSD, BTCUSD, UKOIL (USOIL via --assets) (o
-nome na corretora, com ou sem sufixo "m", é descoberto sozinho). O BTC ganha
-fluxo real (agressão, baleias, funding, open interest) da OKX, dado público.
+Ativos padrão: XAUUSD, XAGUSD, UKOIL, BTCUSD, ETHUSD, EURUSD, GBPUSD, USDJPY, AUDUSD,
+USDCAD, USDCHF (o nome na corretora, com ou sem sufixo "m", é descoberto sozinho).
+Índices (USTEC, US30, US500, JP225) e USOIL via --assets, só com --source mt5.
+BTC e ETH ganham fluxo real (agressão, baleias, funding, open interest) da OKX, dado público.
 
 Depende de numpy/pandas/requests; a fonte Exness também de cryptography e websocket-client. Escuta
 só em 127.0.0.1 por padrão: o dashboard não fica exposto na rede.
@@ -179,12 +180,12 @@ def run_loop(engine: Engine, state: State, interval: float) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--source", choices=["mt5", "exness", "demo"], default=os.environ.get("LIVE_SOURCE", "mt5"),
-                    help="mt5: terminal aberto (todos os ativos). exness: Trader API (ouro, petróleo, BTC; sem índices). demo: sintético")
+    ap.add_argument("--source", choices=["mt5", "exness", "demo"], default=os.environ.get("LIVE_SOURCE", "exness"),
+                    help="exness (padrão): Trader API (metais, Brent, cripto, moedas; sem índices). mt5: terminal aberto no Windows (inclui índices). demo: sintético")
     ap.add_argument("--demo", action="store_true", help="atalho para --source demo")
     ap.add_argument("--assets", default=os.environ.get("LIVE_ASSETS", ",".join(DEFAULT_WATCHLIST)),
                     help="ativos separados por vírgula, SEM sufixo (o nome na corretora é descoberto sozinho)")
-    ap.add_argument("--no-okx", action="store_true", help="não buscar o fluxo real do BTC na OKX")
+    ap.add_argument("--no-okx", action="store_true", help="não buscar o fluxo real de BTC/ETH na OKX")
     ap.add_argument("--daily-loss", type=float, default=float(os.environ.get("LIVE_DAILY_LOSS", "0") or 0),
                     help="limite de perda do dia, na moeda da conta (0 = sem limite)")
     ap.add_argument("--max-trades", type=int, default=int(os.environ.get("LIVE_MAX_TRADES", "0") or 0), help="máximo de trades por dia (0 = sem limite)")
@@ -203,12 +204,13 @@ def main() -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://{args.host}:{args.port}"
 
-    crypto = None
-    if not args.no_okx and "BTCUSD" in keys and source != "demo":
-        from src.crypto_flow import OKXFlow
+    crypto = {}
+    if not args.no_okx and source != "demo":
+        from src.crypto_flow import okx_flows_for
 
-        crypto = OKXFlow()
-        crypto.start()
+        crypto = okx_flows_for(keys)
+        for f in crypto.values():
+            f.start()
     opts = dict(slow_every_s=args.slow_every, crypto_flow=crypto, daily_loss_limit=args.daily_loss or None,
                 max_trades=args.max_trades or None, account_day_tz=args.account_day_tz)
 

@@ -4,7 +4,7 @@
   inclusive USTEC/US30/US500/JP225. Também lê a conta: saldo, posições e
   negócios fechados do dia. Nenhuma credencial passa por aqui.
 - `ExnessSource`: Trader API oficial da Exness (qualquer SO). Cobre ouro,
-  petróleo e BTC, mas NÃO índices (limite da API). Lê conta, posições,
+  prata, Brent, BTC, ETH e moedas, mas NÃO índices (limite da API). Lê conta, posições,
   negócios do dia e os períodos de margem elevada (HMR) em volta de notícias.
 - `DemoSource`: dado SINTÉTICO para ver a tela sem corretora. Tudo sai
   marcado `demo=True` e a tela mostra a faixa "DEMO". Nunca usar para operar.
@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from src.live_assets import PROFILES, resolve_symbol
+from src.live_assets import usd_per_quote, PROFILES, resolve_symbol
 
 UTC = timezone.utc
 BARS = {"M1": 1600, "M5": 6500, "H1": 3200}  # ~26h, ~4 semanas, ~5 meses de pregão
@@ -233,9 +233,9 @@ class ExnessSource:
         tick_size = 10 ** -digits
         contract = float(c.get("contract_size") or 1)
         return {"digits": digits, "point": tick_size, "tick_size": tick_size,
-                # Valor de 1 tick por lote, na moeda da cotação (USD para estes
-                # ativos). Se a conta não for em USD a calculadora avisa.
-                "tick_value": contract * tick_size, "contract_size": contract,
+                # Valor de 1 tick por lote, na moeda da COTAÇÃO (JPY no USDJPY):
+                # o engine converte para US$ com o preço atual.
+                "tick_value": contract * tick_size, "tick_value_in_quote": True, "contract_size": contract,
                 "volume_min": float(c.get("volume_min") or 0.01), "volume_step": float(c.get("volume_step") or 0.01),
                 "volume_max": float(c.get("volume_max") or 100), "description": c.get("description")}
 
@@ -320,7 +320,8 @@ class ExnessSource:
             if t and op:
                 info = self.symbol_info(sym)
                 px = t["bid"] if side == "buy" else t["ask"]
-                profit = (px - op) * (1 if side == "buy" else -1) * vol * info["contract_size"] + float(p.get("swap") or 0) + float(p.get("commission") or 0)
+                gross = (px - op) * (1 if side == "buy" else -1) * vol * info["contract_size"] * usd_per_quote(sym, px)
+                profit = gross + float(p.get("swap") or 0) + float(p.get("commission") or 0)
             out.append({"symbol": sym, "side": side, "volume": vol, "open_price": op, "sl": None, "tp": None, "profit": profit,
                         "open_utc": p.get("create_time")})
         return out
@@ -364,8 +365,18 @@ DEMO = {  # preço âncora, vol por minuto (log), digits, contrato, passo de lot
     "BTCUSD": (97000.0, 0.0008, 2, 1.0, 0.01),
     "USOIL": (70.0, 0.0005, 3, 1000.0, 0.01),
     "UKOIL": (74.0, 0.00045, 3, 1000.0, 0.01),
+    "XAGUSD": (31.0, 0.0007, 3, 5000.0, 0.01),
+    "ETHUSD": (3600.0, 0.001, 2, 1.0, 0.1),
+    "EURUSD": (1.05, 0.00012, 5, 100000.0, 0.01),
+    "GBPUSD": (1.27, 0.00014, 5, 100000.0, 0.01),
+    "USDJPY": (152.0, 0.00013, 3, 100000.0, 0.01),
+    "AUDUSD": (0.64, 0.00015, 5, 100000.0, 0.01),
+    "USDCAD": (1.41, 0.0001, 5, 100000.0, 0.01),
+    "USDCHF": (0.89, 0.00012, 5, 100000.0, 0.01),
 }
-DEMO_SPREAD = {"USTEC": 1.2, "US500": 0.4, "US30": 2.0, "JP225": 7.0, "XAUUSD": 0.16, "BTCUSD": 12.0, "USOIL": 0.02, "UKOIL": 0.025}
+DEMO_SPREAD = {"USTEC": 1.2, "US500": 0.4, "US30": 2.0, "JP225": 7.0, "XAUUSD": 0.16, "BTCUSD": 12.0, "USOIL": 0.02, "UKOIL": 0.025,
+               "XAGUSD": 0.02, "ETHUSD": 1.2, "EURUSD": 0.00008, "GBPUSD": 0.0001, "USDJPY": 0.011, "AUDUSD": 0.0001,
+               "USDCAD": 0.00015, "USDCHF": 0.00013}
 
 
 def _activity(hours: np.ndarray) -> np.ndarray:
@@ -399,7 +410,7 @@ class DemoSource:
     def symbol_info(self, symbol: str) -> dict | None:
         p, _, digits, contract, step = DEMO[symbol]
         ts = 10 ** -digits
-        return {"digits": digits, "point": ts, "tick_size": ts, "tick_value": contract * ts, "contract_size": contract,
+        return {"digits": digits, "point": ts, "tick_size": ts, "tick_value": contract * ts, "tick_value_in_quote": True, "contract_size": contract,
                 "volume_min": step, "volume_step": step, "volume_max": 100.0, "description": f"{PROFILES[symbol].label} (sintético)"}
 
     def _m1(self, symbol: str) -> pd.DataFrame:
@@ -485,12 +496,12 @@ class DemoSource:
         if self._trades is None:
             pnl = [18.0, -15.0, 22.5, -14.0, -16.0, 30.0, -15.5]
             self._trades = [{"time": datetime.now(UTC) - timedelta(minutes=20 * (len(pnl) - i)), "symbol": s, "pnl": p}
-                            for i, (p, s) in enumerate(zip(pnl, ["USTEC", "XAUUSD", "USTEC", "BTCUSD", "US500", "XAUUSD", "USTEC"]))]
+                            for i, (p, s) in enumerate(zip(pnl, ["EURUSD", "XAUUSD", "GBPUSD", "BTCUSD", "XAGUSD", "XAUUSD", "USDJPY"]))]
         return [t for t in self._trades if t["time"] >= since]
 
     def hmr(self) -> list[dict]:
         start = datetime.now(UTC) + timedelta(minutes=40)
-        return [{"period_id": "1", "event_type": "regular", "instruments": ["XAUUSD", "UKOIL", "BTCUSD"], "leverage": "1:200",
+        return [{"period_id": "1", "event_type": "regular", "instruments": ["XAUUSD", "XAGUSD", "EURUSD", "USDJPY"], "leverage": "1:200",
                  "start_time": start.strftime("%Y-%m-%d %H:%M:00"), "end_time": (start + timedelta(minutes=20)).strftime("%Y-%m-%d %H:%M:00")}]
 
     def status(self) -> dict:

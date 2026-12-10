@@ -100,75 +100,88 @@ pytest tests/ -v
 
 ## Dashboard ao vivo para scalping (`scripts/live_dashboard.py`)
 
-Painel pessoal, local, atualizado a cada ~2 s, para scalps curtos em **USTEC, US30, US500, JP225,
-XAUUSD, UKOIL (Brent) e BTCUSD**. Não dá sinal de compra/venda: nada nele foi validado como edge (ver
-veredicto da Fase 4). Mostra o estado do mercado, o estado da sua conta no dia e registra o
-snapshot quando você entra num trade, para medir depois o que funciona.
+Painel pessoal, local, atualizado a cada ~2 s, para scalps curtos em **ouro, prata, Brent, BTC, ETH e
+os 6 pares principais (EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF)**. Não dá sinal de
+compra/venda: nada nele foi validado como edge (ver veredicto da Fase 4). Mostra o estado do
+mercado, o estado da sua conta no dia e registra o snapshot quando você entra num trade, para medir
+depois o que funciona.
 
 ### Fontes de dado
 
 | Fonte | Ativos | Conta | Requisito |
 |---|---|---|---|
-| `--source mt5` (padrão) | **todos**, inclusive índices | saldo, posições, trades do dia | Windows, terminal MT5 aberto e logado |
-| `--source exness` | ouro, petróleo, BTC (**sem índices**) | saldo, posições, trades do dia, períodos de margem alta (HMR) | chave da Exness Trader API |
+| `--source exness` (padrão) | metais, Brent, cripto, moedas (**sem índices**) | saldo, posições, trades do dia, períodos de margem alta (HMR) | chave da Exness Trader API |
+| `--source mt5` | todos, inclusive USTEC/US30/US500/JP225 via `--assets` | saldo, posições, trades do dia | MetaTrader 5 de desktop aberto no Windows |
 | `--source demo` / `--demo` | todos, **sintético** | conta fictícia | nada; faixa amarela "DEMO" o tempo todo |
 
 A documentação da Exness Trader API diz que market data e trading **não cobrem índices nem ações**.
-O "Exness Terminal" do navegador não expõe dados para programas: `--source mt5` precisa do
-**MetaTrader 5 de desktop no Windows**, logado na conta Exness. Por isso USTEC, US30, US500 e JP225 só aparecem com `--source mt5`; com `--source exness` eles
-ficam listados como "não encontrados".
+O "Exness Terminal" do navegador não expõe dados para programas.
 
-Para BTCUSD o painel busca, além da corretora, o fluxo **real** da OKX (BTC-USDT-SWAP, API pública,
-sem chave): agressão compradora/vendedora, lotes grandes (acima de US$ 100 mil ou do p99,5), CVD de
-30 min, volume financeiro relativo, funding, open interest, desequilíbrio do book e razão long/short.
-Desligue com `--no-okx`.
+Para BTC e ETH o painel busca, além da corretora, o fluxo **real** da OKX (perpétuos USDT, API
+pública, sem chave): agressão compradora/vendedora, lotes grandes, CVD de 30 min, volume financeiro
+relativo, funding, open interest, desequilíbrio do book e razão long/short. Desligue com `--no-okx`.
+
+### Configurar a chave da Exness (uma vez)
+
+1. Personal Area da Exness → **Key Management** → criar nova chave.
+2. Escopo **Trading → Read-only** (nada de Full access nem Transfers). Marque a conta que o painel
+   vai ler. Se o formulário pedir, defina validade e IPs permitidos.
+3. Na criação, deixe a Exness gerar o par de chaves. Ela mostra o **identificador da API key** e a
+   **chave privada** (128 caracteres hex) **uma vez**: salve a privada num arquivo, por exemplo
+   `C:\Users\voce\exness\exness_key.txt`, fora desta pasta do projeto. Restrinja o acesso à pasta.
+4. Copie o host do **widget DNS** do Key Management (é o Gateway da Trader API) e anote o número da
+   conta.
+5. No PowerShell, grave as variáveis no seu usuário do Windows (valem para terminais novos):
+
+```
+setx EXNESS_API_KEY "identificador-da-api-key"
+setx EXNESS_PRIVATE_KEY_FILE "C:\Users\voce\exness\exness_key.txt"
+setx EXNESS_GATEWAY "host-do-widget-DNS"
+setx EXNESS_ACCOUNT_ID "numero-da-conta"
+```
+
+6. Abra um terminal novo e teste: `python -m scripts.exness_check`. Ele mostra Access Point, saldo
+   e o nome de cada ativo na conta, sem imprimir a chave.
+
+Nunca coloque a chave privada no código, num commit, num print ou num chat. Se ela vazar, revogue no
+Key Management e crie outra.
 
 ### Rodar
 
-MT5 (Windows), todos os ativos:
-
 ```
-set MT5_SYMBOL_SUFFIX=m
-python -m scripts.live_dashboard --source mt5 --daily-loss 50 --max-trades 10
+pip install -r requirements.txt
+python -m scripts.live_dashboard --daily-loss 50 --max-trades 10
 ```
 
-Exness Trader API (qualquer SO). Crie no Personal Area uma chave **Trading Read-only**, salve a chave
-privada num arquivo fora do repositório e defina as variáveis **na sua máquina** (nunca no código):
+Abra `http://127.0.0.1:8765`. Outras opções: `--assets` (lista; ex.: `--assets XAUUSD,EURUSD,BTCUSD`),
+`--daily-loss` (limite de perda do dia em dinheiro: a tela fica vermelha ao atingir),
+`--max-trades`, `--account-day-tz` (padrão BRT: o "dia" da conta começa à 00:00 de Brasília),
+`--source mt5` (com `--assets USTEC,US500,...` para índices), `--interval`, `--port`.
 
-```
-set EXNESS_API_KEY=...            (a API key mostrada pela Exness)
-set EXNESS_PRIVATE_KEY_FILE=C:\chaves\exness_ed25519.txt   (hex de 128 caracteres ou PEM)
-set EXNESS_ACCOUNT_ID=...
-python -m scripts.live_dashboard --source exness --assets XAUUSD,UKOIL,BTCUSD
-```
-
-`EXNESS_GATEWAY` é opcional (padrão: gateway público). Abra `http://127.0.0.1:8765`.
-
-Opções úteis: `--assets` (lista), `--daily-loss` (limite de perda do dia em dinheiro: a tela fica
-vermelha ao atingir), `--max-trades`, `--account-day-tz` (padrão BRT: o "dia" da conta começa à
-00:00 de Brasília), `--interval`, `--port`.
+Pares com o dólar na frente (USDJPY, USDCAD, USDCHF) cotam em outra moeda; o painel converte lucro
+e valor do pip para US$ com o preço atual. Assume conta em USD.
 
 ### O que a tela mostra
 
 | Bloco | O que mostra | De onde vem |
 |---|---|---|
-| Relógios e sessões | Local, UTC, Tóquio, Londres, NY; sessões à vista de Tóquio, Londres e NY; pausa diária da CME (17–18h NY) | `src/live_clock.py`, horário de verão de EUA e Reino Unido |
-| Próximos eventos | abertura/fechamento de Tóquio, Londres e NYSE, dados dos EUA 08:30 e 10:00, COMEX, NYMEX, fix LBMA, estoques API (ter) e EIA (qua), FOMC, settlements de WTI e Brent, funding do BTC; filtrados pelos ativos da lista | `src/live_clock.py` |
-| Δ dia / Δ 24h | variação desde a abertura do dia do próprio ativo (18h NY para índices CME, 17h Tóquio para JP225, 00h UTC para BTC) e nas últimas 24h | M1 |
+| Relógios e sessões | Local, UTC, Tóquio, Londres, NY; sessões de Tóquio, Londres e NY; pausa diária da CME e rollover FX (17h NY) | `src/live_clock.py`, horário de verão de EUA e Reino Unido |
+| Próximos eventos | Tóquio e fix de Tóquio, Frankfurt, Londres, dados EUA/Canadá 08:30 e 10:00, vencimento de opções FX (NY cut), fix WM 16h Londres, COMEX, fixings LBMA de ouro e prata, EIA/API, FOMC, settlement do Brent, funding cripto; filtrados pelos ativos da lista | `src/live_clock.py` |
+| Δ dia / Δ 24h | variação desde a abertura do dia do próprio ativo (18h NY para metais e petróleo, 17h NY para moedas, 00h UTC para cripto) e nas últimas 24h | M1 |
 | Exaustão | percentil do \|Δ24h\| no histórico do ativo e z-score | H1 |
 | Polaridade VWAP | lado do preço frente ao VWAP do dia e há quanto tempo | M1 |
-| Níveis próximos | PDH/PDL/PDC, abertura, ONH/ONL, faixa de abertura (ORH/ORL), VWAP; distância em ATR | M5 |
-| Vol. relativo | volume dos últimos 15 min ÷ mediana do mesmo horário em 20 dias; `$` quando é volume financeiro real (BTC) | M5 / OKX |
-| Fluxo 5 min | **REAL** no BTC (negócios da OKX); **PROXY** nos CFDs (ticks de cotação subindo vs caindo) | ticks |
-| Spread · acerto | custo em pontos e em % do ATR M5; acerto necessário para empatar com stop = alvo = 1 ATR | tick + M5 |
+| Níveis próximos | PDH/PDL/PDC, abertura, ONH/ONL (nas moedas europeias = faixa da Ásia), faixa de abertura da sessão principal (ORH/ORL), VWAP; distância em ATR | M5 |
+| Vol. relativo | volume dos últimos 15 min ÷ mediana do mesmo horário em 20 dias; `$` quando é volume financeiro real (BTC/ETH) | M5 / OKX |
+| Fluxo 5 min | **REAL** em BTC/ETH (negócios da OKX); **PROXY** nos CFDs e moedas (ticks de cotação subindo vs caindo) | ticks |
+| Spread · acerto | custo em pips (moedas) ou pontos e em % do ATR M5; acerto necessário para empatar com stop = alvo = 1 ATR | tick + M5 |
 | Minha conta hoje | resultado fechado e flutuante, acerto, payoff, sequência de perdas, drawdown, uso do limite diário | MT5 ou Exness |
-| Alertas | limite diário, HMR (Exness), janelas de notícia, volume, exaustão, virada de polaridade, nível próximo, custo, fluxo, derivativos BTC | `src/live_metrics.py` |
-| Detalhe do ativo | sparkline com níveis, CVD do BTC, perfil horário, derivativos, calculadora de lote em pontos, diário | — |
+| Alertas | limite diário, HMR (Exness), janelas de notícia, volume, exaustão, virada de polaridade, nível próximo, custo, fluxo, derivativos cripto | `src/live_metrics.py` |
+| Detalhe do ativo | sparkline com níveis, CVD de BTC/ETH, perfil horário, derivativos, calculadora de lote em pontos, diário | — |
 
-**Limites:** CFDs de índice, ouro e petróleo não têm volume financeiro centralizado; o MT5 e a
-Exness entregam atividade de cotação, e o fluxo vira proxy. O fluxo real dos futuros na CME existe,
-mas é pago. O BTC é o único ativo da lista com fluxo de agressão real (OKX), e mesmo ele é de uma
-exchange, não do mercado inteiro.
+**Limites:** moedas não têm volume centralizado; metais e petróleo da Exness são CFDs. Nos dois
+casos a corretora entrega atividade de cotação, e o fluxo vira proxy. O fluxo real dos futuros
+(CME/ICE) existe, mas é pago. BTC e ETH são os únicos com fluxo de agressão real (OKX), e mesmo ele é
+de uma exchange, não do mercado inteiro.
 
 Arquitetura: `src/live_source.py` (MT5, Exness ou demo; `src/exness_api.py` assina as requisições
 com Ed25519 e mantém os WebSockets de ticks e eventos) → `src/live_engine.py` (monta o snapshot;

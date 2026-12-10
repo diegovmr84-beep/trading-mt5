@@ -18,3 +18,4 @@ currency-strength-ea/reports/force_index_a_vs_c.md
 currency-strength-ea/data/exness_access_point_*.json
 *.pem
 *ed25519*
+*exness*key*
