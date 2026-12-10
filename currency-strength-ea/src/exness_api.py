@@ -56,25 +56,65 @@ def body_hash(body: bytes) -> str:
     return b64u(hashlib.sha256(body).digest())
 
 
-def load_private_key(text: str):
+_HEX = set("0123456789abcdefABCDEF")
+
+
+def _describe_key_text(text: str, api_key: str | None) -> str:
+    """Diagnóstico do arquivo da chave SEM revelar o conteúdo: só tamanho e formato."""
+    t = text.strip()
+    if t.startswith("{\\rtf"):
+        return ("o arquivo foi salvo como texto formatado (RTF) pelo TextEdit. Abra-o, use "
+                "Formatar > Converter em Texto Simples, cole só a chave e salve")
+    if api_key and api_key.strip() and api_key.strip() in t:
+        return "o arquivo contém o IDENTIFICADOR da API key; ele precisa conter a CHAVE PRIVADA (128 caracteres)"
+    non_hex = sum(1 for ch in t if ch not in _HEX and not ch.isspace())
+    parts = [f"{len(t)} caracteres (esperados 128 em hexadecimal: 0-9 e a-f)", f"{non_hex} caracteres fora de 0-9/a-f"]
+    if ":" in t or "=" in t[:-2]:
+        parts.append("parece ter um rótulo ou texto além da chave (ex.: 'Private key:'); deixe só a chave")
+    if any(ord(ch) > 127 for ch in t):
+        parts.append("há caracteres especiais (aspas curvas, acentos ou invisíveis) — cole como texto simples")
+    return "; ".join(parts)
+
+
+def _clean_hex(text: str) -> str:
+    t = text.strip().lstrip("\ufeff")
+    for ch in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"):
+        t = t.replace(ch, "")
+    t = t.strip().strip("'\"\u201c\u201d\u2018\u2019`").strip()
+    if t[:2].lower() == "0x":
+        t = t[2:]
+    return "".join(t.split())  # quebras de linha/espaços no meio
+
+
+def load_private_key(text: str, api_key: str | None = None):
     """Aceita a string hex de 128 caracteres da Exness (32 bytes de seed +
-    32 bytes de chave pública) ou um PEM PKCS#8 Ed25519 sem senha."""
+    32 bytes de chave pública), com ou sem `0x`, aspas ou quebras de linha,
+    ou um PEM PKCS#8 Ed25519 sem senha. Erros descrevem o formato, nunca o conteúdo."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_private_key
 
-    text = text.strip()
-    if text.startswith("-----BEGIN"):
-        key = load_pem_private_key(text.encode(), password=None)
+    stripped = text.strip()
+    if "-----BEGIN" in stripped:
+        pem = stripped[stripped.index("-----BEGIN"):]
+        key = load_pem_private_key(pem.encode(), password=None)
         if not isinstance(key, Ed25519PrivateKey):
             raise ValueError("o PEM não é uma chave Ed25519")
         return key
-    raw = bytes.fromhex(text)
-    if len(raw) != 64:
-        raise ValueError("chave hex da Exness deve ter 128 caracteres (64 bytes)")
+    if not stripped:
+        raise ValueError("o arquivo da chave está vazio: cole a chave privada e salve")
+    t = _clean_hex(stripped)
+    if not t or any(ch not in _HEX for ch in t):
+        raise ValueError("chave privada em formato inesperado: " + _describe_key_text(text, api_key))
+    if len(t) == 64:
+        raw = bytes.fromhex(t)  # só a seed (32 bytes)
+        return Ed25519PrivateKey.from_private_bytes(raw)
+    if len(t) != 128:
+        raise ValueError(f"chave hex com {len(t)} caracteres; a da Exness tem 128 (copie a chave inteira)")
+    raw = bytes.fromhex(t)
     key = Ed25519PrivateKey.from_private_bytes(raw[:32])
     pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     if pub != raw[32:]:
-        raise ValueError("os 32 bytes finais não batem com a chave pública derivada da seed — chave corrompida?")
+        raise ValueError("os 64 caracteres finais não batem com a chave pública derivada dos 64 iniciais — chave incompleta ou alterada?")
     return key
 
 
@@ -130,7 +170,7 @@ class ExnessClient:
             missing.append("EXNESS_PRIVATE_KEY_FILE")
         if missing:
             raise RuntimeError("Faltam variáveis de ambiente para a API da Exness: " + ", ".join(missing) + " (ver src/exness_api.py)")
-        key = load_private_key(Path(key_file).read_text(encoding="utf-8"))
+        key = load_private_key(Path(key_file).read_text(encoding="utf-8", errors="replace"), os.environ.get("EXNESS_API_KEY"))
         return cls(os.environ["EXNESS_API_KEY"], key, os.environ["EXNESS_GATEWAY"], os.environ["EXNESS_ACCOUNT_ID"], cache_dir)
 
     # -- HTTP assinado -----------------------------------------------------------------
