@@ -46,7 +46,7 @@ PROFILES: dict[str, AssetProfile] = {p.key: p for p in [
     AssetProfile("BTCUSD", "Bitcoin", "cripto", ("UTC", (0, 0), EVERY_DAY), ("NY", (9, 30), (16, 0)), False, 15, api=True, trades_weekend=True),
 ]}
 
-DEFAULT_WATCHLIST = ["USTEC", "US500", "US30", "JP225", "XAUUSD", "BTCUSD", "USOIL", "UKOIL"]
+DEFAULT_WATCHLIST = ["USTEC", "US500", "US30", "JP225", "XAUUSD", "BTCUSD", "UKOIL"]  # USOIL disponível via --assets
 
 # Nomes alternativos usados por corretoras para o mesmo ativo.
 ALIASES = {

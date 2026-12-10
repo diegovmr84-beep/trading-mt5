@@ -6,7 +6,7 @@ Uso:
     python -m scripts.live_dashboard --source exness   # Trader API: ouro, petróleo, BTC + conta
     python -m scripts.live_dashboard --demo            # dado SINTÉTICO, só para ver a tela
 
-Ativos padrão: USTEC, US500, US30, JP225, XAUUSD, BTCUSD, USOIL, UKOIL (o
+Ativos padrão: USTEC, US500, US30, JP225, XAUUSD, BTCUSD, UKOIL (USOIL via --assets) (o
 nome na corretora, com ou sem sufixo "m", é descoberto sozinho). O BTC ganha
 fluxo real (agressão, baleias, funding, open interest) da OKX, dado público.
 

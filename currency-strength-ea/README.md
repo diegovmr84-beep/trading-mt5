@@ -101,7 +101,7 @@ pytest tests/ -v
 ## Dashboard ao vivo para scalping (`scripts/live_dashboard.py`)
 
 Painel pessoal, local, atualizado a cada ~2 s, para scalps curtos em **USTEC, US30, US500, JP225,
-XAUUSD, USOIL, UKOIL e BTCUSD**. Não dá sinal de compra/venda: nada nele foi validado como edge (ver
+XAUUSD, UKOIL (Brent) e BTCUSD**. Não dá sinal de compra/venda: nada nele foi validado como edge (ver
 veredicto da Fase 4). Mostra o estado do mercado, o estado da sua conta no dia e registra o
 snapshot quando você entra num trade, para medir depois o que funciona.
 
@@ -114,7 +114,8 @@ snapshot quando você entra num trade, para medir depois o que funciona.
 | `--source demo` / `--demo` | todos, **sintético** | conta fictícia | nada; faixa amarela "DEMO" o tempo todo |
 
 A documentação da Exness Trader API diz que market data e trading **não cobrem índices nem ações**.
-Por isso USTEC, US30, US500 e JP225 só aparecem com `--source mt5`; com `--source exness` eles
+O "Exness Terminal" do navegador não expõe dados para programas: `--source mt5` precisa do
+**MetaTrader 5 de desktop no Windows**, logado na conta Exness. Por isso USTEC, US30, US500 e JP225 só aparecem com `--source mt5`; com `--source exness` eles
 ficam listados como "não encontrados".
 
 Para BTCUSD o painel busca, além da corretora, o fluxo **real** da OKX (BTC-USDT-SWAP, API pública,
@@ -138,7 +139,7 @@ privada num arquivo fora do repositório e defina as variáveis **na sua máquin
 set EXNESS_API_KEY=...            (a API key mostrada pela Exness)
 set EXNESS_PRIVATE_KEY_FILE=C:\chaves\exness_ed25519.txt   (hex de 128 caracteres ou PEM)
 set EXNESS_ACCOUNT_ID=...
-python -m scripts.live_dashboard --source exness --assets XAUUSD,USOIL,BTCUSD
+python -m scripts.live_dashboard --source exness --assets XAUUSD,UKOIL,BTCUSD
 ```
 
 `EXNESS_GATEWAY` é opcional (padrão: gateway público). Abra `http://127.0.0.1:8765`.

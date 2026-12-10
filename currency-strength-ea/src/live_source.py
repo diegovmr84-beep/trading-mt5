@@ -490,7 +490,7 @@ class DemoSource:
 
     def hmr(self) -> list[dict]:
         start = datetime.now(UTC) + timedelta(minutes=40)
-        return [{"period_id": "1", "event_type": "regular", "instruments": ["XAUUSD", "USOIL", "BTCUSD"], "leverage": "1:200",
+        return [{"period_id": "1", "event_type": "regular", "instruments": ["XAUUSD", "UKOIL", "BTCUSD"], "leverage": "1:200",
                  "start_time": start.strftime("%Y-%m-%d %H:%M:00"), "end_time": (start + timedelta(minutes=20)).strftime("%Y-%m-%d %H:%M:00")}]
 
     def status(self) -> dict:
