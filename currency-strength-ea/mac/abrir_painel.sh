@@ -16,6 +16,10 @@ if [ -f "$HOME/.exness/config.sh" ] && [ -s "$HOME/.exness/exness_key.txt" ]; th
     echo "A API da Exness não respondeu (veja acima). Abrindo com a FONTE PÚBLICA (OKX + Yahoo)."
   fi
 fi
-(sleep 8; open "http://127.0.0.1:8765") &
+# abre o navegador só quando o painel já responder (até 3 min, o Mac pode ser lento)
+(for i in $(seq 1 90); do
+   if curl -s -o /dev/null http://127.0.0.1:8765/api/snapshot; then open "http://127.0.0.1:8765"; exit 0; fi
+   sleep 2
+ done) &
 echo "Painel em http://127.0.0.1:8765  (fonte: $SOURCE; para parar: Ctrl+C)"
 python -m scripts.live_dashboard --source "$SOURCE" "$@"
