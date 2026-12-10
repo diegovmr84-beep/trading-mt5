@@ -12,7 +12,7 @@ curl -fsSL -o "$TMP/painel.zip" "$URL"
 unzip -q "$TMP/painel.zip" -d "$TMP"
 NEW="$(find "$TMP" -maxdepth 2 -type d -name currency-strength-ea | head -1)"
 if [ -z "$NEW" ]; then echo "Não achei a pasta no arquivo baixado."; exit 1; fi
-rsync -a --exclude ".venv" --exclude "data/" "$NEW"/ ./
+(cd "$NEW" && tar cf - --exclude "./.venv" --exclude "./data" .) | tar xf -
 rm -rf "$TMP"
 if [ -d .venv ]; then
   source .venv/bin/activate
