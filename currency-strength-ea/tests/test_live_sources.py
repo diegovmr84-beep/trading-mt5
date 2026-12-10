@@ -1,3 +1,5 @@
+import numpy as np
+import time
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -185,8 +187,9 @@ def test_conversao_da_moeda_cotada_para_usd():
 
 def test_okx_um_coletor_por_cripto():
     from src.crypto_flow import okx_flows_for
-    f = okx_flows_for(["XAUUSD", "BTCUSD", "ETHUSD"])
-    assert set(f) == {"BTCUSD", "ETHUSD"}
+    f = okx_flows_for(["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD"])
+    assert set(f) == {"BTCUSD", "ETHUSD", "XAUUSD"}
+    assert f["XAUUSD"].inst == "XAU-USDT-SWAP" and not f["XAUUSD"].stats and f["BTCUSD"].stats
     assert f["ETHUSD"].inst == "ETH-USDT-SWAP" and f["ETHUSD"].ct_val == 0.1
     assert f["BTCUSD"].ct_val == 0.01
 
@@ -218,3 +221,73 @@ def test_eventos_de_moedas_filtrados():
     keys = {e["key"] for e in lc.upcoming_events(now, ["EURUSD"])}
     assert {"frankfurt_open", "london_open", "ny_cut", "wm_fix"} <= keys
     assert "eia" not in keys and "tokyo_fix" not in keys
+
+
+
+# --- fonte pública (OKX + Yahoo), sem rede ------------------------------------------
+
+def test_spreads_em_pips_e_preco():
+    from src.public_source import parse_spreads
+    sp = parse_spreads("EURUSD=0.9, USDJPY=1.2, XAUUSD=0.25, lixo")
+    assert abs(sp["EURUSD"] - 0.00009) < 1e-12 and abs(sp["USDJPY"] - 0.012) < 1e-12 and sp["XAUUSD"] == 0.25
+
+
+def _fake_public():
+    import pandas as pd
+    from datetime import datetime, timezone, timedelta
+    from src.public_source import PublicSource
+
+    src = PublicSource(log=lambda *a: None)
+    src.keys = ["XAUUSD", "EURUSD"]
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    for k, p0 in (("XAUUSD", 3700.0), ("EURUSD", 1.08)):
+        for tf, step, n in (("M1", 1, 1600), ("M5", 5, 2400), ("H1", 60, 2000)):
+            idx = pd.date_range(end=now - timedelta(minutes=step), periods=n, freq=f"{step}min", tz=timezone.utc)
+            c = p0 * (1 + 0.0001 * np.sin(np.arange(n) / 7))
+            src.cache[(k, tf)] = pd.DataFrame({"open": c, "high": c * 1.0002, "low": c * 0.9998, "close": c, "tick_volume": 100.0}, index=idx)
+            src.fetched_at[(k, tf)] = time.monotonic()
+        src._set_tick(k, p0, datetime.now(timezone.utc))
+    return src
+
+
+def test_fonte_publica_monta_linhas_com_spread_estimado():
+    from src.live_engine import Engine
+
+    src = _fake_public()
+    src.resolve = lambda keys, suffix="": {k: (k if k in src.keys else None) for k in keys}  # sem threads de rede
+    e = Engine(src, ["XAUUSD", "EURUSD", "USTEC"])
+    snap = e.snapshot()
+    rows = {r["key"]: r for r in snap["rows"]}
+    assert e.missing == ["USTEC"]
+    assert rows["XAUUSD"]["spread_estimated"] and abs(rows["XAUUSD"]["spread"] - 0.20) < 1e-9
+    assert rows["EURUSD"]["unit"] == "pips" and abs(rows["EURUSD"]["spread_pips"] - 1.0) < 1e-6
+    assert snap["account"] is None
+
+
+def test_m1_ganha_minutos_novos_pelos_ticks():
+    from datetime import datetime, timezone, timedelta
+
+    src = _fake_public()
+    m1 = src.cache[("EURUSD", "M1")]
+    last = m1.index[-1]
+    for sec, px in ((65, 1.0810), (70, 1.0815), (130, 1.0805)):
+        src._set_tick("EURUSD", px, (last + timedelta(seconds=sec)).to_pydatetime())
+    out = src.rates("EURUSD", "M1")
+    assert len(out) >= len(m1) + 2
+    assert abs(out["close"].iloc[-1] - 1.0805) < 1e-9
+
+
+def test_fonte_publica_carregando_sem_cache():
+    from src.public_source import PublicSource
+    src = PublicSource(log=lambda *a: None)
+    assert src.rates("XAUUSD", "M1").empty and src.loading("XAUUSD")
+
+
+def test_yahoo_candle_em_andamento_alinhado():
+    from src.public_source import _yahoo_to_df
+    res = {"timestamp": [1796943300, 1796943600, 1796943741],  # 22:55, 23:00 e 23:02:21 (em andamento)
+           "indicators": {"quote": [{"open": [1.0, 1.1, 1.12], "high": [1.2, 1.15, 1.13], "low": [0.9, 1.05, 1.11],
+                                     "close": [1.1, 1.12, 1.125], "volume": [0, 0, 0]}]}}
+    df = _yahoo_to_df(res, "5min")
+    assert len(df) == 2 and df.index[-1].minute == 0 and df.index[-1].second == 0
+    assert df["close"].iloc[-1] == 1.125 and df["high"].iloc[-1] == 1.15

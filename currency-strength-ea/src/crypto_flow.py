@@ -1,4 +1,4 @@
-"""Fluxo real de BTC e ETH a partir de dado PÚBLICO da OKX (perpétuos USDT).
+"""Fluxo real de BTC, ETH, ouro, prata e WTI a partir de dado PÚBLICO da OKX (perpétuos USDT).
 
 O BTCUSD da Exness é um CFD: o feed só tem bid/ask, sem negócios. Mas o preço
 do BTC é global, e o mercado de perpétuos é onde está o grosso do volume. A
@@ -35,7 +35,12 @@ INST = "BTC-USDT-SWAP"
 OKX_MARKETS = {
     "BTCUSD": ("BTC-USDT-SWAP", 0.01, 100_000.0),
     "ETHUSD": ("ETH-USDT-SWAP", 0.1, 50_000.0),
+    # metais e WTI: perpétuos da OKX com negócios reais (sem estatística de OI/long-short por moeda)
+    "XAUUSD": ("XAU-USDT-SWAP", 0.001, 50_000.0),
+    "XAGUSD": ("XAG-USDT-SWAP", 0.01, 25_000.0),
+    "USOIL": ("CL-USDT-SWAP", 0.1, 25_000.0),
 }
+CRYPTO_ONLY_STATS = {"BTCUSD", "ETHUSD"}  # rubik (OI por moeda, long/short) só existe para cripto
 CT_VAL = OKX_MARKETS["BTCUSD"][1]
 
 
@@ -86,8 +91,9 @@ def rvol_by_slot(candles: list[tuple], min_days: int = 5) -> dict:
 
 class OKXFlow:
     def __init__(self, inst: str = INST, min_big_usd: float = 100_000.0, session: requests.Session | None = None,
-                 ct_val: float | None = None):
+                 ct_val: float | None = None, stats: bool = True):
         self.inst = inst
+        self.stats = stats
         self.ct_val = ct_val if ct_val is not None else next((c for i, c, _ in OKX_MARKETS.values() if i == inst), CT_VAL)
         self.ccy = inst.split("-")[0]
         self.min_big_usd = min_big_usd
@@ -201,7 +207,9 @@ class OKXFlow:
         self._stop.set()
 
     def _run(self) -> None:
-        jobs = [(self.poll_trades, 2), (self.poll_book, 5), (self.poll_funding, 60), (self.poll_oi, 60), (self.poll_ls, 300), (self.poll_candles, 60)]
+        jobs = [(self.poll_trades, 2), (self.poll_book, 5), (self.poll_funding, 60), (self.poll_candles, 60)]
+        if self.stats:
+            jobs += [(self.poll_oi, 60), (self.poll_ls, 300)]
         due = {f: 0.0 for f, _ in jobs}
         try:
             self.poll_candles(backfill=True)
@@ -280,4 +288,5 @@ class OKXFlow:
 
 def okx_flows_for(keys: list[str]) -> dict[str, "OKXFlow"]:
     """Um coletor por ativo cripto da lista (não inicia as threads)."""
-    return {k: OKXFlow(inst, min_big_usd=big, ct_val=ct) for k, (inst, ct, big) in OKX_MARKETS.items() if k in keys}
+    return {k: OKXFlow(inst, min_big_usd=big, ct_val=ct, stats=k in CRYPTO_ONLY_STATS)
+            for k, (inst, ct, big) in OKX_MARKETS.items() if k in keys}

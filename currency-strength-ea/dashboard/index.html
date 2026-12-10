@@ -314,7 +314,7 @@ function cell(r, k) {
     }
     case "move_5m_atr": return `<span class="num ${r.move_5m_atr > 0 ? "up" : r.move_5m_atr < 0 ? "down" : ""}">${sgn(r.move_5m_atr, 1)} ATR</span>`;
     case "atr_m5_pips": return `<span class="num">${fmt(r.atr_m5_pips, autoD(r.atr_m5_pips))}</span>`;
-    case "spread_atr": { const sa = r.spread_atr, hot = sa !== null && sa >= 0.25, b = r.breakeven_1atr; return `<span class="num">${fmt(r.spread_pips, autoD(r.spread_pips))}</span><span class="sub num ${hot ? "lvl-serious" : ""}">${hot ? "▲ " : ""}${sa === null ? "—" : fmt(sa * 100, 0) + "% ATR"} · ${b === null || b === undefined ? "—" : fmt(b * 100, 0) + "%"}</span>`; }
+    case "spread_atr": { const sa = r.spread_atr, hot = sa !== null && sa >= 0.25, b = r.breakeven_1atr; return `<span class="num" title="${r.spread_estimated ? "Spread ESTIMADO (típico da Exness Standard): a fonte pública não sabe o spread da sua conta. Corrija com --spreads." : "Spread atual da corretora"}">${r.spread_estimated ? '<span class="tiny muted">est. </span>' : ""}${fmt(r.spread_pips, autoD(r.spread_pips))}</span><span class="sub num ${hot ? "lvl-serious" : ""}">${hot ? "▲ " : ""}${sa === null ? "—" : fmt(sa * 100, 0) + "% ATR"} · ${b === null || b === undefined ? "—" : fmt(b * 100, 0) + "%"}</span>`; }
   }
   return "";
 }
@@ -537,6 +537,8 @@ function apply(s) {
   const warns = [];
   if (s.missing_symbols?.length) warns.push(`Não encontrados nesta fonte: ${s.missing_symbols.join(", ")}${s.source === "Exness API" ? " (a API da Exness não cobre índices — use o MT5 para eles)" : ""}.`);
   if (s.server_offset?.source === "assumed_0") warns.push("Fuso do servidor MT5 não detectado (sem tick recente); assumido UTC+0. Se não for, defina MT5_SERVER_UTC_OFFSET.");
+  if (s.source && s.source.startsWith("Pública")) warns.push("Fonte pública: preços de mercado (OKX e Yahoo), próximos mas não iguais aos da Exness; spread estimado; sem dados da sua conta. O Brent (Yahoo) pode ter alguns minutos de atraso.");
+  const errs = s.source_status?.errors; if (errs && errs.length) warns.push("Falhas recentes na coleta: " + errs[errs.length - 1]);
   const ws = s.source_status?.ws; if (ws && Object.values(ws).some((v) => v !== "conectado")) warns.push(`WebSocket Exness: ticks ${ws.ticks}, eventos ${ws.events}.`);
   $("#warnBanner").style.display = warns.length ? "block" : "none"; $("#warnBanner").textContent = warns.join("  ");
   renderClock(s.clock); renderTable(); renderAccount(); renderAlerts(); renderDetail(false);

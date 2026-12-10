@@ -22,14 +22,19 @@ python -m pip install --upgrade pip -q
 echo "2/4 Instalando pacotes (pode levar alguns minutos)..."
 pip install -q -r requirements.txt
 
-echo "3/4 Preparando a pasta da chave (~/.exness)..."
+echo "3/4 Preparando a pasta da chave da Exness (~/.exness)..."
 mkdir -p "$HOME/.exness" && chmod 700 "$HOME/.exness"
 KEY="$HOME/.exness/exness_key.txt"
 [ -f "$KEY" ] || : > "$KEY"
 chmod 600 "$KEY"
 
-echo "4/4 Dados da conta (NÃO é a chave privada):"
-read -r -p "  Identificador da API key (Key Management): " APIKEY
+echo "4/4 API da Exness (opcional). Sem ela o painel usa a fonte pública (OKX + Yahoo)."
+read -r -p "  Identificador da API key (Enter para pular): " APIKEY
+if [ -z "$APIKEY" ]; then
+  echo
+  echo "Pronto, sem a Exness. Para abrir o painel:  bash mac/abrir_painel.sh"
+  exit 0
+fi
 read -r -p "  Endereço do widget DNS (Gateway): " GATEWAY
 read -r -p "  Número da conta de trading: " ACCOUNT
 CONF="$HOME/.exness/config.sh"

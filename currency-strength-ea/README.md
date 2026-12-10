@@ -110,11 +110,21 @@ depois o que funciona.
 
 | Fonte | Ativos | Conta | Requisito |
 |---|---|---|---|
-| `--source exness` (padrão) | metais, Brent, cripto, moedas (**sem índices**) | saldo, posições, trades do dia, períodos de margem alta (HMR) | chave da Exness Trader API |
+| `--source public` | ouro, prata, BTC, ETH, WTI (OKX, negócios reais), moedas e Brent (Yahoo) | **não lê** | nada: sem conta e sem chave; spread **estimado** |
+| `--source exness` | metais, Brent, cripto, moedas (**sem índices**) | saldo, posições, trades do dia, períodos de margem alta (HMR) | chave da Exness Trader API com escopo **Trading** |
 | `--source mt5` | todos, inclusive USTEC/US30/US500/JP225 via `--assets` | saldo, posições, trades do dia | MetaTrader 5 de desktop aberto no Windows |
 | `--source demo` / `--demo` | todos, **sintético** | conta fictícia | nada; faixa amarela "DEMO" o tempo todo |
 
+O padrão (`--source auto`) usa a Exness quando as variáveis `EXNESS_*` existem e a fonte pública
+quando não existem. A fonte pública traz o preço do mercado, próximo mas não igual ao da Exness (ouro e
+prata vêm dos perpétuos da OKX, que podem ter um pequeno ágio sobre o spot), usa o spread típico da
+conta Standard da Exness (corrija com `--spreads EURUSD=0.9,XAUUSD=0.25`, em pips nas moedas) e não
+mostra a conta. As moedas do Yahoo atualizam a cada ~20 s e não têm volume; o Brent (futuro BZ=F)
+pode ter alguns minutos de atraso.
+
 A documentação da Exness Trader API diz que market data e trading **não cobrem índices nem ações**.
+Só contas elegíveis e verificadas conseguem criar chave com escopo Trading; se o Key Management só
+oferecer Parceria, use a fonte pública e peça a liberação ao suporte da Exness.
 O "Exness Terminal" do navegador não expõe dados para programas.
 
 Para BTC e ETH o painel busca, além da corretora, o fluxo **real** da OKX (perpétuos USDT, API
@@ -167,7 +177,7 @@ pip install -r requirements.txt
 python -m scripts.live_dashboard --daily-loss 50 --max-trades 10
 ```
 
-No Mac há atalhos: `bash mac/instalar.sh` (uma vez: ambiente, pacotes, pasta protegida da chave e dados da conta em `~/.exness/config.sh`) e `bash mac/abrir_painel.sh` (testa a conexão e abre o painel no navegador). Sem os atalhos: use Python 3.10 ou mais novo (instalador do python.org) num ambiente virtual:
+No Mac há atalhos: `bash mac/instalar.sh` (uma vez: ambiente, pacotes e, opcionalmente, a Exness), `bash mac/abrir_painel.sh` (usa a Exness se ela responder, senão a fonte pública, e abre o navegador) e `bash mac/atualizar.sh` (baixa a versão nova sem apagar o ambiente nem o diário). Sem os atalhos: use Python 3.10 ou mais novo (instalador do python.org) num ambiente virtual:
 `python3 -m venv .venv && source .venv/bin/activate`, e então os comandos acima. O pacote
 MetaTrader5 só é instalado no Windows.
 
@@ -190,7 +200,7 @@ e valor do pip para US$ com o preço atual. Assume conta em USD.
 | Polaridade VWAP | lado do preço frente ao VWAP do dia e há quanto tempo | M1 |
 | Níveis próximos | PDH/PDL/PDC, abertura, ONH/ONL (nas moedas europeias = faixa da Ásia), faixa de abertura da sessão principal (ORH/ORL), VWAP; distância em ATR | M5 |
 | Vol. relativo | volume dos últimos 15 min ÷ mediana do mesmo horário em 20 dias; `$` quando é volume financeiro real (BTC/ETH) | M5 / OKX |
-| Fluxo 5 min | **REAL** em BTC/ETH (negócios da OKX); **PROXY** nos CFDs e moedas (ticks de cotação subindo vs caindo) | ticks |
+| Fluxo 5 min | **REAL** em BTC, ETH, ouro, prata e WTI (negócios dos perpétuos da OKX); **PROXY** nos CFDs da Exness/MT5 (ticks de cotação subindo vs caindo); vazio nas moedas da fonte pública | ticks |
 | Spread · acerto | custo em pips (moedas) ou pontos e em % do ATR M5; acerto necessário para empatar com stop = alvo = 1 ATR | tick + M5 |
 | Minha conta hoje | resultado fechado e flutuante, acerto, payoff, sequência de perdas, drawdown, uso do limite diário | MT5 ou Exness |
 | Alertas | limite diário, HMR (Exness), janelas de notícia, volume, exaustão, virada de polaridade, nível próximo, custo, fluxo, derivativos cripto | `src/live_metrics.py` |

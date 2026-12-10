@@ -180,9 +180,11 @@ def run_loop(engine: Engine, state: State, interval: float) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--source", choices=["mt5", "exness", "demo"], default=os.environ.get("LIVE_SOURCE", "exness"),
-                    help="exness (padrão): Trader API (metais, Brent, cripto, moedas; sem índices). mt5: terminal aberto no Windows (inclui índices). demo: sintético")
+    ap.add_argument("--source", choices=["auto", "public", "mt5", "exness", "demo"], default=os.environ.get("LIVE_SOURCE", "auto"),
+                    help="auto (padrão): exness se as variáveis EXNESS_* existirem, senão public. public: OKX + Yahoo, sem conta e sem chave. exness: Trader API. mt5: terminal no Windows (inclui índices). demo: sintético")
     ap.add_argument("--demo", action="store_true", help="atalho para --source demo")
+    ap.add_argument("--spreads", default=os.environ.get("LIVE_SPREADS", ""),
+                    help="fonte pública: spread da sua conta por ativo, ex. EURUSD=0.9,XAUUSD=0.25 (pips nas moedas; preço nos demais)")
     ap.add_argument("--assets", default=os.environ.get("LIVE_ASSETS", ",".join(DEFAULT_WATCHLIST)),
                     help="ativos separados por vírgula, SEM sufixo (o nome na corretora é descoberto sozinho)")
     ap.add_argument("--no-okx", action="store_true", help="não buscar o fluxo real de BTC/ETH na OKX")
@@ -197,6 +199,8 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
     source = "demo" if args.demo else args.source
+    if source == "auto":
+        source = "exness" if all(os.environ.get(k) for k in ("EXNESS_API_KEY", "EXNESS_PRIVATE_KEY_FILE", "EXNESS_GATEWAY", "EXNESS_ACCOUNT_ID")) else "public"
     keys = [k.strip().upper() for k in args.assets.split(",") if k.strip()]
 
     state = State()
@@ -223,6 +227,16 @@ def main() -> None:
     if source == "demo":
         engine = Engine(DemoSource(), keys, **opts)
         print("[DEMO] dados SINTÉTICOS — não use para operar.")
+        report(engine)
+        run_loop(engine, state, args.interval)
+        return
+
+    if source == "public":
+        from src.public_source import PublicSource, parse_spreads
+
+        print("Fonte pública: OKX (ouro, prata, cripto, WTI) + Yahoo (moedas, Brent). Sem dados da conta; spread estimado.")
+        src = PublicSource(spreads=parse_spreads(args.spreads))
+        engine = Engine(src, keys, **opts)
         report(engine)
         run_loop(engine, state, args.interval)
         return

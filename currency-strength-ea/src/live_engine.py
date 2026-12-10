@@ -99,7 +99,8 @@ class Engine:
         m5, h1 = slow.get("m5", pd.DataFrame()), slow.get("h1", pd.DataFrame())
         row: dict = {"key": key, "symbol": s, "label": prof.label, "asset_class": prof.asset_class, "description": info.get("description")}
         if t is None or m1.empty:
-            row["error"] = "sem cotação"
+            loading = getattr(self.src, "loading", None)
+            row["error"] = "carregando histórico…" if loading and loading(s) else "sem cotação"
             return row
         bid, ask = t["bid"], t["ask"]
         price = (bid + ask) / 2
@@ -149,7 +150,7 @@ class Engine:
             "levels": kl["levels"], "level_above": near["above"], "level_below": near["below"],
             "atr_m5": atr_m5, "atr_m5_pips": None if atr_m5 is None else atr_m5 / pip,
             "move_5m_atr": move5,
-            "spread": spread, "spread_pips": None if spread is None else spread / pip,
+            "spread": spread, "spread_pips": None if spread is None else spread / pip, "spread_estimated": bool(t.get("spread_estimated")),
             "spread_atr": None if (spread is None or not atr_m5) else spread / atr_m5,
             "breakeven_1atr": None if (spread is None or not atr_m5) else lm.breakeven_hit_rate(atr_m5, spread),
             "rvol": rv15["rvol"], "rvol_5m": rv5["rvol"], "rvol_kind": "tick",
@@ -200,7 +201,8 @@ class Engine:
 
     def snapshot(self) -> dict:
         now = self.src.now()
-        if time.monotonic() - self._slow_at >= self.slow_every_s or not self._slow:
+        incomplete = any(v["m5"].empty or v["h1"].empty for v in self._slow.values())
+        if time.monotonic() - self._slow_at >= self.slow_every_s or not self._slow or incomplete:
             self._refresh_slow()
         rows = []
         for key, s in self.watch:
