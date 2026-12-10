@@ -308,7 +308,7 @@ function cell(r, k) {
     case "rvol": { const v = r.rvol; if (v === null || v === undefined) return "—"; const hot = v >= 2; return `<span class="num ${hot ? "lvl-warning" : ""}">${hot ? "▲ " : ""}${fmt(v, 1)}×</span>${r.rvol_kind === "real" ? '<span class="tag real">$</span>' : ""}<span class="sub num">${r.rvol_kind === "real" ? usdK(r.vol_15m_usd).replace("+", "") : "5 min " + fmt(r.rvol_5m, 1) + "×"}</span>`; }
     case "flow_imbalance": {
       const v = r.flow_imbalance, real = r.flow_mode === "real", tag = `<span class="tag ${real ? "real" : ""}">${real ? "REAL" : "PROXY"}</span>`;
-      if (v === null || v === undefined) return `— ${tag}`;
+      if (v === null || v === undefined) return r.flow_n ? `— ${tag}` : `<span class="muted" title="Esta fonte não traz tick a tick para este ativo">—</span>`;
       const sub = real && r.big_buy !== null && r.big_buy !== undefined ? `grandes ${r.big_buy}↑ ${r.big_sell}↓` : `1 min ${sgn((r.flow_imbalance_1m ?? 0) * 100, 0)}%`;
       return `<span class="num ${v > 0 ? "up" : "down"}">${sgn(v * 100, 0)}%</span><span class="div"><i class="${v >= 0 ? "pos" : "neg"}" style="width:${Math.min(50, Math.abs(v) * 50)}%"></i></span>${tag}<span class="sub num">${sub}</span>`;
     }
