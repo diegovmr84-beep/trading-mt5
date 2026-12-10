@@ -35,7 +35,7 @@ UTC = timezone.utc
 OKX = "https://www.okx.com"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
-BARS = {"M1": 1600, "M5": 2400, "H1": 2000}  # ~26h, ~8 dias, ~3 meses (volume relativo do BTC/ouro vem do coletor OKX)
+BARS = {"M1": 1600, "M5": 8640, "H1": 2000}  # ~26h, ~30 dias (base dos estudos), ~3 meses (volume relativo do BTC/ouro vem do coletor OKX)
 CANDLE_COLS = ["open", "high", "low", "close", "tick_volume"]
 TICK_LOOKBACK_S = 1800
 

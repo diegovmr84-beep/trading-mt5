@@ -21,6 +21,7 @@ import pandas as pd
 
 from src import live_clock as clock
 from src import live_metrics as lm
+from src import live_study as study
 from src.live_assets import profile_for, usd_per_quote
 
 UTC = timezone.utc
@@ -77,16 +78,32 @@ class Engine:
         self.max_trades = max_trades
         self.account_day_tz = account_day_tz
         self._slow_at = 0.0
+        self._corr: dict = {"keys": [], "matrix": []}
         self._slow: dict[str, dict] = {}
         self._info = {s: source.symbol_info(s) for _, s in self.watch}
         self.src.detect_offset([s for _, s in self.watch])
 
     # -- parte lenta ---------------------------------------------------------------
     def _refresh_slow(self) -> None:
-        for _, s in self.watch:
+        now = self.src.now()
+        closes = {}
+        for key, s in self.watch:
             m5 = self.src.rates(s, "M5")
             h1 = self.src.rates(s, "H1")
-            self._slow[s] = {"m5": m5, "h1": h1, "profile": lm.hourly_profile(m5)}
+            prof = profile_for(key)
+            closed = m5[m5.index + pd.Timedelta(minutes=5) <= now] if not m5.empty else m5
+            try:
+                base = study.build_base(closed, prof.anchor)
+            except Exception:
+                base = None
+            self._slow[s] = {"m5": m5, "h1": h1, "profile": lm.hourly_profile(m5), "study": base,
+                             "typical_range": study.typical_daily_range(h1, prof.anchor, now)}
+            if not m5.empty:
+                closes[key] = m5["close"]
+        try:
+            self._corr = study.correlations(closes, now)
+        except Exception:
+            self._corr = {"keys": [], "matrix": []}
         self._slow_at = time.monotonic()
 
     # -- por ativo -------------------------------------------------------------------
@@ -163,6 +180,15 @@ class Engine:
             "lot": {**{k: info[k] for k in ("tick_size", "tick_value", "volume_min", "volume_step", "volume_max", "contract_size")},
                     "tick_value": info["tick_value"] * (usd_per_quote(s, price) if info.get("tick_value_in_quote") else 1.0)},
         })
+        # --- estudos: acerto histórico na situação atual e força do dia
+        p15 = lm.price_at_or_before(m1, now - timedelta(minutes=15))
+        st_side, st_mom, st_bucket = study.current_state(price, vw, p15, now)
+        need = row["breakeven_1atr"]
+        row["hit"] = study.hit_rate(slow.get("study"), st_side, st_mom, st_bucket, need)
+        lv = {l["name"]: l["price"] for l in kl["levels"]}
+        row.update(study.day_strength(price, kl["day_open"], lv.get("Máx. dia"), lv.get("Mín. dia"), slow.get("typical_range")))
+        row["typical_range"] = slow.get("typical_range")
+
         flow = self.crypto.get(key)
         if flow is not None:
             c = flow.snapshot()
@@ -202,7 +228,8 @@ class Engine:
     def snapshot(self) -> dict:
         now = self.src.now()
         incomplete = any(v["m5"].empty or v["h1"].empty for v in self._slow.values())
-        if time.monotonic() - self._slow_at >= self.slow_every_s or not self._slow or incomplete:
+        since = time.monotonic() - self._slow_at
+        if since >= self.slow_every_s or not self._slow or (incomplete and since >= 10):
             self._refresh_slow()
         rows = []
         for key, s in self.watch:
@@ -237,5 +264,6 @@ class Engine:
             "account": account,
             "hmr": hmr_view[:10],
             "alerts": alerts,
+            "studies": {"correlation": self._corr, "relations": study.top_relations(self._corr)},
             "thresholds": {**lm.DEFAULT_THRESHOLDS, **self.thresholds},
         })

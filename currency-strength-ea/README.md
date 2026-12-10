@@ -201,10 +201,18 @@ e valor do pip para US$ com o preço atual. Assume conta em USD.
 | Níveis próximos | PDH/PDL/PDC, abertura, ONH/ONL (nas moedas europeias = faixa da Ásia), faixa de abertura da sessão principal (ORH/ORL), VWAP; distância em ATR | M5 |
 | Vol. relativo | volume dos últimos 15 min ÷ mediana do mesmo horário em 20 dias; `$` quando é volume financeiro real (BTC/ETH) | M5 / OKX |
 | Fluxo 5 min | **REAL** em BTC, ETH, ouro, prata e WTI (negócios dos perpétuos da OKX); **PROXY** nos CFDs da Exness/MT5 (ticks de cotação subindo vs caindo); vazio nas moedas da fonte pública | ticks |
-| Spread · acerto | custo em pips (moedas) ou pontos e em % do ATR M5; acerto necessário para empatar com stop = alvo = 1 ATR | tick + M5 |
+| ATR M5 · spread | ATR do M5 (stop/alvo padrão) e o spread em pips ou pontos e em % do ATR (`≈` = estimado) | tick + M5 |
+| Acerto hist. 1:1 | quantas vezes um trade 1:1 (alvo = stop = 1 ATR M5, até 1 h) deu certo quando o ativo esteve na mesma situação de agora: lado do VWAP, sentido dos últimos 15 min e período do dia, nos últimos ~30 dias. Mostra o melhor lado e o acerto mínimo para empatar com o spread. Verde = acima do mínimo com folga estatística (intervalo de 95%, pelo menos 40 casos independentes); vermelho = abaixo; amarelo = sem diferença clara | M5, `src/live_study.py` |
+| Estudos | força do dia (movimento desde a abertura ÷ amplitude típica de 20 dias, e quanto da amplitude já foi usada); mapa de correlação de retornos de 15 min em 10 dias; pares correlacionados; leitura resumida | M5 / H1 |
 | Minha conta hoje | resultado fechado e flutuante, acerto, payoff, sequência de perdas, drawdown, uso do limite diário | MT5 ou Exness |
-| Alertas | limite diário, HMR (Exness), janelas de notícia, volume, exaustão, virada de polaridade, nível próximo, custo, fluxo, derivativos cripto | `src/live_metrics.py` |
+| Alertas | cor pelo sentido: verde = alta ou a favor, vermelho = baixa ou risco, amarelo = atenção; limite diário, HMR (Exness), janelas de notícia, volume, exaustão, virada de polaridade, nível próximo, custo, fluxo, derivativos cripto, acerto histórico favorável, dia muito esticado | `src/live_metrics.py` |
 | Detalhe do ativo | sparkline com níveis, CVD de BTC/ETH, perfil horário, derivativos, calculadora de lote em pontos, diário | — |
+
+**Acerto histórico não é previsão.** Os casos vizinhos se sobrepõem (o estudo conta casos
+independentes, não candles), são poucos dias, e o "favorável" muitas vezes só reflete a tendência
+do mês. Num estudo de 30 dias com 11 ativos, nenhuma combinação de VWAP × momentum × horário ficou
+longe de 50% no agregado; o que mais pesa é o custo: com stop de 1 ATR M5 o spread da conta
+Standard exige 52–55% no ouro e no BTC, mas 60–80% nas moedas.
 
 **Limites:** moedas não têm volume centralizado; metais e petróleo da Exness são CFDs. Nos dois
 casos a corretora entrega atividade de cotação, e o fluxo vira proxy. O fluxo real dos futuros

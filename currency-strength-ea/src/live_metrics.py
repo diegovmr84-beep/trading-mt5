@@ -472,17 +472,18 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
     th = {**DEFAULT_THRESHOLDS, **(th or {})}
     alerts: list[dict] = []
 
-    def add(level: str, symbol: str | None, text: str, kind: str):
-        alerts.append({"level": level, "symbol": symbol, "text": text, "kind": kind})
+    def add(level: str, symbol: str | None, text: str, kind: str, tone: str = "neutral"):
+        """tone: positive (alta/a favor, verde), negative (baixa/risco, vermelho), neutral (amarelo)."""
+        alerts.append({"level": level, "symbol": symbol, "text": text, "kind": kind, "tone": tone})
 
     if account:
         st = account.get("day") or {}
         if st.get("limit_hit"):
-            add("critical", None, f"Limite de perda do dia atingido ({st['net_with_floating']:.2f}). Pare de operar hoje.", "account")
+            add("critical", None, f"Limite de perda do dia atingido ({st['net_with_floating']:.2f}). Pare de operar hoje.", "account", "negative")
         elif st.get("limit_used") is not None and st["limit_used"] >= 0.7:
-            add("serious", None, f"Já usou {st['limit_used']*100:.0f}% do limite de perda do dia.", "account")
+            add("serious", None, f"Já usou {st['limit_used']*100:.0f}% do limite de perda do dia.", "account", "negative")
         if st.get("loss_streak", 0) >= th["loss_streak"]:
-            add("serious", None, f"{st['loss_streak']} perdas seguidas. Pausa antes do próximo trade.", "account")
+            add("serious", None, f"{st['loss_streak']} perdas seguidas. Pausa antes do próximo trade.", "account", "negative")
         if st.get("max_trades_hit"):
             add("warning", None, f"Atingiu o máximo de {st['max_trades']} trades do dia.", "account")
 
@@ -508,6 +509,7 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
             elif 0 <= (start - now).total_seconds() / 60 <= 60:
                 add("serious", None, f"HMR começa em {int((start - now).total_seconds() // 60)} min ({start:%H:%M} UTC): {insts}. Notícia forte agendada.", "news")
 
+    costly: list[tuple] = []
     for r in rows:
         s = r["symbol"]
         age = r.get("quote_age_s")
@@ -523,27 +525,40 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
         ex, ch = r.get("exhaustion_pct"), r.get("change_24h")
         if ex is not None and ex >= th["exhaustion_pct"] and ch is not None:
             dir_ = "alta" if ch > 0 else "baixa"
-            add("warning", s, f"{dir_} de {ch:+.2f}% em 24h: maior que {ex:.0f}% dos dias do histórico (movimento esticado).", "exhaustion")
+            add("warning", s, f"{dir_} de {ch:+.2f}% em 24h: maior que {ex:.0f}% dos dias do histórico (movimento esticado).", "exhaustion",
+                "positive" if ch > 0 else "negative")
         fm, side = r.get("vwap_flip_min"), r.get("vwap_side")
         if fm is not None and fm <= th["flip_recent_min"] and side:
             lado = "acima" if side > 0 else "abaixo"
-            add("info", s, f"cruzou para {lado} do VWAP do dia há {fm:.0f} min (mudança de polaridade).", "polarity")
+            add("info", s, f"cruzou para {lado} do VWAP do dia há {fm:.0f} min (mudança de polaridade).", "polarity",
+                "positive" if side > 0 else "negative")
         for side_key, word in (("level_above", "acima"), ("level_below", "abaixo")):
             lvl = r.get(side_key)
             if lvl and lvl.get("dist_atr") is not None and lvl["dist_atr"] <= th["level_near_atr"]:
                 add("info", s, f"{lvl['name']} logo {word} ({lvl['dist_atr']:.1f} ATR M5 de distância).", "level")
         sa = r.get("spread_atr")
         if sa is not None and sa >= th["spread_atr_high"]:
-            add("serious", s, f"spread = {sa*100:.0f}% do ATR M5: custo alto para scalping agora.", "cost")
+            costly.append((r.get("key") or s, s, sa))
         imb, n = r.get("flow_imbalance"), r.get("flow_n") or 0
         if imb is not None and abs(imb) >= th["flow_imbalance"] and n >= th["flow_min_n"]:
             lado = "comprador" if imb > 0 else "vendedor"
             tipo = f"agressão real, {r.get('flow_source')}" if r.get("flow_mode") == "real" else "proxy de ticks"
-            add("info", s, f"fluxo {lado} {abs(imb)*100:.0f}% nos últimos 5 min ({tipo}).", "flow")
+            add("info", s, f"fluxo {lado} {abs(imb)*100:.0f}% nos últimos 5 min ({tipo}).", "flow",
+                "positive" if imb > 0 else "negative")
         bb, bs = r.get("big_buy"), r.get("big_sell")
         if bb is not None and bs is not None and (bb + bs) >= 3 and abs(bb - bs) >= 3:
             lado = "compra" if bb > bs else "venda"
-            add("warning", s, f"lotes grandes concentrados na {lado}: {bb} compra × {bs} venda (5 min).", "flow")
+            add("warning", s, f"lotes grandes concentrados na {lado}: {bb} compra × {bs} venda (5 min).", "flow",
+                "positive" if bb > bs else "negative")
+        hit = r.get("hit") or {}
+        if hit.get("verdict") == "favorável":
+            add("serious", s, f"histórico favorece {hit['side'].upper()}: {hit['p']*100:.0f}% de acerto 1:1 em situação igual "
+                f"({hit['condition']}; precisa {hit['need']*100:.0f}%, amostra ≈{hit['n_eff']:.0f}). Pode ser só a tendência do mês.",
+                "study", "positive")
+        mx = r.get("move_x")
+        if mx is not None and abs(mx) >= 1.0:
+            add("warning", s, f"já andou {abs(mx):.1f}× a amplitude típica de um dia ({'alta' if mx > 0 else 'baixa'}) desde a abertura.",
+                "strength", "positive" if mx > 0 else "negative")
         d = r.get("derivatives") or {}
         fr = d.get("funding_rate")
         if fr is not None and abs(fr) >= th["funding_extreme"]:
@@ -552,6 +567,14 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
         oi = d.get("oi_change_15m_pct")
         if oi is not None and abs(oi) >= th["oi_jump_pct"]:
             add("info", s, f"open interest {oi:+.1f}% em 15 min ({'posições abrindo' if oi > 0 else 'posições fechando/liquidando'}).", "derivatives")
+    if len(costly) == 1:
+        k, sym, sa = costly[0]
+        add("serious", sym, f"spread = {sa*100:.0f}% do ATR M5: custo alto para scalping agora.", "cost", "negative")
+    elif costly:
+        costly.sort(key=lambda x: -x[2])
+        lst = ", ".join(f"{k} {sa*100:.0f}%" for k, _, sa in costly)
+        add("serious", None, f"Custo alto agora (spread ≥ {th['spread_atr_high']*100:.0f}% do ATR M5) em {len(costly)} ativos: {lst}.",
+            "cost", "negative")
     order = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
     alerts.sort(key=lambda a: order[a["level"]])
     return alerts
