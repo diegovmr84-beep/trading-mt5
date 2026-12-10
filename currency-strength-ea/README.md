@@ -140,6 +140,20 @@ setx EXNESS_GATEWAY "host-do-widget-DNS"
 setx EXNESS_ACCOUNT_ID "numero-da-conta"
 ```
 
+   No **Mac** (Terminal, zsh), ponha as mesmas variáveis no fim do `~/.zshrc` e proteja o arquivo
+   da chave:
+
+```
+mkdir -p ~/.exness && chmod 700 ~/.exness          # salve a chave em ~/.exness/exness_key.txt
+chmod 600 ~/.exness/exness_key.txt
+cat >> ~/.zshrc <<'FIM'
+export EXNESS_API_KEY="identificador-da-api-key"
+export EXNESS_PRIVATE_KEY_FILE="$HOME/.exness/exness_key.txt"
+export EXNESS_GATEWAY="host-do-widget-DNS"
+export EXNESS_ACCOUNT_ID="numero-da-conta"
+FIM
+```
+
 6. Abra um terminal novo e teste: `python -m scripts.exness_check`. Ele mostra Access Point, saldo
    e o nome de cada ativo na conta, sem imprimir a chave.
 
@@ -152,6 +166,10 @@ Key Management e crie outra.
 pip install -r requirements.txt
 python -m scripts.live_dashboard --daily-loss 50 --max-trades 10
 ```
+
+No Mac use Python 3.10 ou mais novo (instalador do python.org) num ambiente virtual:
+`python3 -m venv .venv && source .venv/bin/activate`, e então os comandos acima. O pacote
+MetaTrader5 só é instalado no Windows.
 
 Abra `http://127.0.0.1:8765`. Outras opções: `--assets` (lista; ex.: `--assets XAUUSD,EURUSD,BTCUSD`),
 `--daily-loss` (limite de perda do dia em dinheiro: a tela fica vermelha ao atingir),
