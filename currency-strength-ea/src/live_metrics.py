@@ -466,7 +466,7 @@ DEFAULT_THRESHOLDS = {
 
 
 def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account: dict | None = None,
-                 hmr: list[dict] | None = None, now: datetime | None = None) -> list[dict]:
+                 hmr: list[dict] | None = None, now: datetime | None = None, news: list[dict] | None = None) -> list[dict]:
     """Converte o estado em frases curtas. São avisos de contexto e de
     disciplina, não sinais de compra/venda: nada aqui foi validado como edge."""
     th = {**DEFAULT_THRESHOLDS, **(th or {})}
@@ -489,7 +489,30 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
 
     if clock.get("rollover"):
         add("warning", None, "Perto da pausa CME / rollover (16h-19h de NY): spread costuma abrir.", "clock")
+    for v in news or []:
+        if v.get("impact") != "High":
+            continue
+        m = v["minutes_from_now"]
+        quem = ", ".join(v["assets"][:6]) + ("…" if len(v["assets"]) > 6 else "")
+        if 0 <= m <= 30:
+            typ = v.get("typical") or {}
+            top = typ.get("top")
+            txt = f"{v['label']} em {m} min ({quem})."
+            if top and top.get("range_ratio"):
+                txt += f" Na hora seguinte, {typ['top_asset']} costuma mexer {top['range_ratio']:.1f}× o normal"
+                if top.get("retrace") is not None and top.get("n_retrace", 0) >= 3:
+                    txt += f"; o 1º movimento de 5 min devolve metade ou mais em {top['retrace']*100:.0f}% das vezes"
+                txt += f" ({typ.get('events', 0)} notícias medidas)."
+            else:
+                txt += " Ainda sem reação medida para esse tipo de notícia."
+            txt += " Stop de 1 ATR M5 costuma ser pequeno nessa hora."
+            add("serious" if m <= 15 else "warning", None, txt, "news")
+        elif -15 <= m < 0:
+            add("warning", None, f"{v['label']} saiu há {-m} min: janela pós-notícia, spread e volatilidade acima do normal.", "news")
+
     for e in clock.get("events", []):
+        if e.get("key") == "news":
+            continue
         m = e["minutes_from_now"]
         quem = ", ".join(e.get("assets") or [])
         if 0 <= m <= th["event_soon_min"]:

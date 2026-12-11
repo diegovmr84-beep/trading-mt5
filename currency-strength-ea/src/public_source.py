@@ -328,6 +328,15 @@ class PublicSource:
             self.cache[key], self.fetched_at[key] = df, time.monotonic()
         return df
 
+    def long_history(self, symbol: str, days: int = 730) -> pd.DataFrame:
+        """H1 longo (até ~2 anos) para o estudo retroativo de notícias. Não entra no cache
+        da tela; chamada uma vez, em segundo plano."""
+        prov, sym = FEEDS[symbol]
+        if prov == "okx":
+            return self._okx_history(sym, "H1", days * 24)
+        res = self._yahoo(sym, {"interval": "60m", "range": "2y" if days > 365 else "1y"})
+        return _yahoo_to_df(res, "1h")
+
     @staticmethod
     def _refresh(symbol: str, tf: str) -> float:
         return (YAHOO_REFRESH_S if FEEDS[symbol][0] == "yahoo" else REFRESH_S)[tf]

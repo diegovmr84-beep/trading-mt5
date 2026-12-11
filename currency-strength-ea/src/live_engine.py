@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
+from src import econ_calendar as ec
+from src import forward_check
 from src import live_clock as clock
 from src import live_metrics as lm
 from src import live_study as study
@@ -63,7 +65,8 @@ def day_bounds(profile, now: datetime) -> tuple[datetime, datetime, datetime | N
 
 class Engine:
     def __init__(self, source, keys: list[str], suffix: str = "", slow_every_s: float = 60.0, thresholds: dict | None = None,
-                 crypto_flow=None, daily_loss_limit: float | None = None, max_trades: int | None = None, account_day_tz: str = "BRT"):
+                 crypto_flow=None, daily_loss_limit: float | None = None, max_trades: int | None = None, account_day_tz: str = "BRT",
+                 calendar=None, news=None, store=None):
         self.src = source
         self.keys = keys
         self.symbols = source.resolve(keys, suffix)
@@ -80,6 +83,16 @@ class Engine:
         self._slow_at = 0.0
         self._corr: dict = {"keys": [], "matrix": []}
         self._slow: dict[str, dict] = {}
+        # agenda econômica, estudo de notícias e validação ao vivo (store=None: não grava nada, ex. demo)
+        self.calendar = calendar
+        self.news = news
+        self.store = store
+        self._releases: list[dict] = []
+        self._releases_at: float | None = None   # None = nunca (monotonic() conta desde o boot e pode ser pequeno)
+        self._detect_at: float | None = None
+        self._last_logged: dict[str, pd.Timestamp] = {}
+        self._forward: dict = {}
+        self.study_errors: list[str] = []
         self._info = {s: source.symbol_info(s) for _, s in self.watch}
         self.src.detect_offset([s for _, s in self.watch])
 
@@ -104,10 +117,72 @@ class Engine:
             self._corr = study.correlations(closes, now)
         except Exception:
             self._corr = {"keys": [], "matrix": []}
+        self._studies_tick(now)
         self._slow_at = time.monotonic()
 
+    def _studies_tick(self, now: datetime) -> None:
+        """Mede notícias que já passaram, detecta dias de dado no histórico e confere vereditos."""
+        m5k = {k: self._slow[s]["m5"] for k, s in self.watch if s in self._slow}
+        h1k = {k: self._slow[s]["h1"] for k, s in self.watch if s in self._slow}
+        try:
+            if self.news is not None and self.calendar is not None:
+                self.news.measure_releases(self.calendar.releases(end=now), m5k, h1k, now)
+            due = self._detect_at is None or time.monotonic() - self._detect_at >= 3600
+            if self.news is not None and due and m5k and all(not v.empty for v in m5k.values()):
+                self.news.detect_and_measure(m5k, h1k, now, self.covered_dates())
+                self._detect_at = time.monotonic()
+            if self.store is not None:
+                for k, df in m5k.items():
+                    if not df.empty:
+                        forward_check.resolve_pending(self.store, k, df, now)
+                self._forward = forward_check.summary(self.store.hit_rows())
+        except Exception as exc:  # estudo nunca derruba a tela
+            self.study_errors = (self.study_errors + [f"{type(exc).__name__}: {exc}"])[-5:]
+
+    def covered_dates(self) -> set:
+        """Dias (em NY) em que há agenda guardada dos EUA: neles não se "detecta" dado."""
+        if self.calendar is None:
+            return set()
+        out = set()
+        for r in self.calendar.releases():
+            if r["currency"] == "USD" and r["source"] == "ForexFactory":
+                out.add(clock.local_now("NY", r["utc"]).date())
+        return out
+
+    def _release_views(self, now: datetime) -> list[dict]:
+        """Agenda de ontem até +7 dias, só do que mexe nos ativos da lista."""
+        if self.calendar is None:
+            return []
+        if self._releases_at is None or time.monotonic() - self._releases_at >= 30:
+            keys = {k for k, _ in self.watch}
+            rels = []
+            for r in self.calendar.releases(now - timedelta(days=1), now + timedelta(days=7)):
+                mine = sorted(set(r["assets"]) & keys)
+                if not mine or not (r["impact"] in ("High", "Medium")):
+                    continue
+                typ = self.news.typical(r["category"], mine) if self.news is not None else None
+                rels.append({**r, "assets": mine, "typical": typ})
+            self._releases, self._releases_at = rels, time.monotonic()
+        return [{**ec.release_view(r, now, r.get("typical")), "minutes_from_now": round((r["utc"] - now).total_seconds() / 60)}
+                for r in self._releases]
+
+    def _asset_news(self, key: str, views: list[dict]) -> dict | None:
+        """Notícia forte mais próxima deste ativo entre 15 min atrás e 60 min à frente."""
+        best = None
+        for v in views:
+            if v["impact"] != "High" or key not in v["assets"]:
+                continue
+            m = v["minutes_from_now"]
+            if -15 <= m <= 60 and (best is None or abs(m) < abs(best["minutes_from_now"])):
+                best = v
+        if best is None:
+            return None
+        per = ((best.get("typical") or {}).get("per_asset") or {}).get(key)
+        return {"label": best["label"], "short": best.get("short"), "category": best["category"], "minutes_from_now": best["minutes_from_now"],
+                "utc": best["utc"], "typical": per, "block": -15 <= best["minutes_from_now"] <= 30}
+
     # -- por ativo -------------------------------------------------------------------
-    def _row(self, key: str, s: str, now: datetime) -> dict:
+    def _row(self, key: str, s: str, now: datetime, views: list[dict] | None = None) -> dict:
         prof = profile_for(key)
         info = self._info[s]
         t = self.src.tick(s)
@@ -185,6 +260,15 @@ class Engine:
         st_side, st_mom, st_bucket = study.current_state(price, vw, p15, now)
         need = row["breakeven_1atr"]
         row["hit"] = study.hit_rate(slow.get("study"), st_side, st_mom, st_bucket, need)
+        row["news"] = self._asset_news(key, views or [])
+        if self.store is not None and row["hit"] and atr_m5:
+            # anota uma vez por candle de 5 min: entrada = preço na virada do candle (M1, mais fresco que o M5)
+            edge = pd.Timestamp(now).floor("5min")
+            entry = lm.price_at_or_before(m1, edge.to_pydatetime())
+            if self._last_logged.get(key) != edge and entry is not None and (pd.Timestamp(now) - edge).total_seconds() < 90:
+                self.store.log_hit(key, (edge - pd.Timedelta(minutes=5)).to_pydatetime(), row["hit"], float(entry), atr_m5,
+                                   bool(row["news"] and row["news"]["block"]))
+                self._last_logged[key] = edge
         lv = {l["name"]: l["price"] for l in kl["levels"]}
         row.update(study.day_strength(price, kl["day_open"], lv.get("Máx. dia"), lv.get("Mín. dia"), slow.get("typical_range")))
         row["typical_range"] = slow.get("typical_range")
@@ -231,13 +315,24 @@ class Engine:
         since = time.monotonic() - self._slow_at
         if since >= self.slow_every_s or not self._slow or (incomplete and since >= 10):
             self._refresh_slow()
+        views = self._release_views(now)
         rows = []
         for key, s in self.watch:
             try:
-                rows.append(self._row(key, s, now))
+                rows.append(self._row(key, s, now, views))
             except Exception as exc:  # um ativo com problema não derruba a tela
                 rows.append({"key": key, "symbol": s, "error": f"{type(exc).__name__}: {exc}"})
         clk = clock.clock_snapshot(now, [k for k, _ in self.watch])
+        live_cal = self.calendar is not None and self.calendar.has_live_week(now)
+        if live_cal:
+            # com agenda real, saem os horários genéricos ("dados EUA 08:30", "FOMC às quartas")
+            clk["events"] = [e for e in clk["events"] if e["key"] not in ("us_data", "us_data_10", "fomc")]
+            for v in views:
+                if v["impact"] == "High" and -15 <= v["minutes_from_now"] <= 24 * 60:
+                    clk["events"].append({"key": "news", "label": v["label"], "assets": v["assets"], "utc": v["utc"],
+                                          "minutes_from_now": v["minutes_from_now"], "impact": v["impact"],
+                                          "note": " · ".join(i["title_pt"] for i in v["items"][:4])})
+            clk["events"].sort(key=lambda e: e["minutes_from_now"])
         account = self._account(now)
         try:
             hmr = self.src.hmr()
@@ -250,7 +345,7 @@ class Engine:
                 hmr_view.append({**p, "start_utc": w[0], "end_utc": w[1], "active": w[0] <= now < w[1]})
         hmr_view.sort(key=lambda p: p["start_utc"])
         alerts = lm.build_alerts([r for r in rows if "error" not in r], clk, self.thresholds,
-                                 account if account and "day" in account else None, hmr, now)
+                                 account if account and "day" in account else None, hmr, now, news=views)
         return jsonable({
             "generated_utc": now,
             "demo": self.src.is_demo,
@@ -264,6 +359,10 @@ class Engine:
             "account": account,
             "hmr": hmr_view[:10],
             "alerts": alerts,
-            "studies": {"correlation": self._corr, "relations": study.top_relations(self._corr)},
+            "studies": {"correlation": self._corr, "relations": study.top_relations(self._corr),
+                        "news": self.news.view() if self.news is not None else None,
+                        "forward": self._forward, "errors": self.study_errors},
+            "calendar": views,
+            "calendar_status": {**(self.calendar.status() if self.calendar is not None else {}), "live": live_cal},
             "thresholds": {**lm.DEFAULT_THRESHOLDS, **self.thresholds},
         })

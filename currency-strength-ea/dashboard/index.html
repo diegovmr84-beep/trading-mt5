@@ -57,6 +57,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; pa
 .ev { display: flex; gap: 8px; } .ev .t { width: 70px; flex: none; text-align: right; }
 .ev.soon .t { color: var(--warning); font-weight: 600; } .ev.past { color: var(--text-muted); }
 .ev .as { color: var(--text-muted); font-size: 10px; }
+.ev.hi > span:last-child { color: var(--serious); font-weight: 600; }
 #timeline { grid-area: tl; width: 100%; height: 100%; min-height: 66px; display: block; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
@@ -111,6 +112,26 @@ td .sym { font-weight: 600; } td .sub { display: block; font-size: 10px; color: 
 .str-bar .rng { position: absolute; bottom: -3px; left: 0; height: 2px; background: var(--text-muted); border-radius: 1px; }
 #corr { width: 100%; display: block; }
 .rel { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 4px 0; border-bottom: 1px solid var(--grid); }
+.news-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 16px; }
+@media (max-width: 1250px) { .news-grid { grid-template-columns: 1fr; } }
+.news-grid h3 { font-size: 12px; margin: 0 0 6px; font-weight: 600; }
+#agenda { max-height: 420px; overflow-y: auto; padding-right: 4px; }
+.ag-day { font-size: 11px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .05em; margin: 8px 0 3px; }
+.ag { display: grid; grid-template-columns: 44px 52px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; font-size: 12px; padding: 5px 6px; border-radius: 5px; }
+.ag:nth-child(even) { background: rgba(255,255,255,.02); }
+.ag.past { opacity: .5; } .ag.soon { background: rgba(251,179,21,.10); outline: 1px solid rgba(251,179,21,.35); }
+.imp { font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 3px; text-align: center; text-transform: uppercase; }
+.imp.High { color: #191919; background: var(--serious); } .imp.Medium { color: var(--warning); border: 1px solid rgba(251,179,21,.5); }
+.ag .it { color: var(--text-secondary); font-size: 11px; } .ag .as { color: var(--text-muted); font-size: 10px; }
+.ag .typ { font-size: 11px; color: var(--text-primary); }
+.rx { width: 100%; border-collapse: collapse; font-size: 11px; }
+.rx th, .rx td { padding: 4px 3px; text-align: center; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.rx th:first-child, .rx td:first-child { text-align: left; white-space: normal; }
+.rx td.v { font-family: var(--mono); color: #fff; border-radius: 3px; }
+.rx .det { font-size: 9px; color: var(--warning); border: 1px solid rgba(251,179,21,.4); border-radius: 3px; padding: 0 3px; margin-left: 4px; }
+.fw { width: 100%; font-size: 11px; border-collapse: collapse; margin-top: 4px; } .fw td, .fw th { padding: 3px 4px; text-align: right; border-bottom: 1px solid var(--grid); } .fw td:first-child, .fw th:first-child { text-align: left; }
+.newsline { color: var(--warning); font-weight: 600; }
+.hit.news { color: var(--warning); border-color: var(--warning); background: rgba(251,179,21,.12); }
 .insight { font-size: 12px; padding: 6px 8px; border-radius: 6px; background: var(--surface-2); margin-bottom: 6px; border-left: 3px solid var(--seq); }
 .filters { display: flex; gap: 4px; flex-wrap: wrap; }
 .chip { border: 1px solid var(--border); background: var(--surface-2); border-radius: 999px; padding: 1px 8px; font-size: 11px; cursor: pointer; }
@@ -205,6 +226,21 @@ details summary { cursor: pointer; color: var(--text-secondary); }
     </section>
   </div></aside>
 
+  <section class="card span-all" id="newsCard">
+    <h2>Agenda econômica e reação típica <span class="right tiny muted" id="calNote"></span></h2>
+    <div class="news-grid">
+      <div>
+        <h3>Próximas notícias que mexem nos seus ativos <span class="tiny muted">(alto e médio impacto · horário local)</span></h3>
+        <div id="agenda"></div>
+      </div>
+      <div>
+        <h3>Quanto cada ativo mexe na hora da notícia <span class="tiny muted">(× o normal daquele horário · mediana)</span></h3>
+        <div class="table-wrap"><table class="rx" id="rxTab"></table></div>
+        <div class="tiny muted" id="rxNote" style="margin-top:6px"></div>
+      </div>
+    </div>
+  </section>
+
   <section class="card span-all" id="studyCard">
     <h2>Estudos <span class="right tiny muted" id="studyNote">força do dia, correlações e acerto histórico · descritivo, não é previsão</span></h2>
     <div class="studies">
@@ -222,6 +258,8 @@ details summary { cursor: pointer; color: var(--text-secondary); }
         <div id="insights"></div>
         <h3 style="margin-top:10px">Pares que andam juntos (|r| ≥ 0,6)</h3>
         <div id="relations"></div>
+        <h3 style="margin-top:10px">Validação ao vivo da coluna "Acerto hist." <span class="tiny muted">(conferida 1 h depois)</span></h3>
+        <div id="forward"></div>
       </div>
     </div>
   </section>
@@ -326,7 +364,7 @@ function renderClock(c) {
   }).join("");
   const evs = c.events.slice(0, 7).map((e) => {
     const m = e.minutes_from_now, cls = m < 0 ? "past" : m <= 15 ? "soon" : "";
-    return `<div class="ev ${cls}" title="${esc(e.note)}"><span class="t num">${m < 0 ? `há ${-m} min` : `em ${fmtMin(m)}`}</span><span>${esc(e.label)} <span class="muted tiny">${hhmm(e.utc)}</span> <span class="as">${esc(e.assets.join(" · "))}</span></span></div>`;
+    return `<div class="ev ${cls}${e.key === "news" ? " hi" : ""}" title="${esc(e.note)}"><span class="t num">${m < 0 ? `há ${-m} min` : `em ${fmtMin(m)}`}</span><span>${esc(e.label)} <span class="muted tiny">${hhmm(e.utc)}</span> <span class="as">${esc(e.assets.join(" · "))}</span></span></div>`;
   }).join("");
   const flags = [c.rollover ? `<span class="badge" style="color:var(--serious);border-color:var(--serious)">▲ Pausa/rollover</span>` : "",
     c.fx_closed ? `<span class="badge" style="color:var(--critical);border-color:var(--critical)">■ Fim de semana (só cripto)</span>` : ""].join(" ");
@@ -359,7 +397,8 @@ function nearTxt(l, arrow) { return l ? `${arrow} <b>${esc(l.name)}</b> ${l.dist
 function cell(r, k) {
   const d = r.digits ?? 2;
   switch (k) {
-    case "key": return `<span class="sym">${esc(r.key)}</span>${r.quote_age_s > 120 ? `<span class="sub lvl-serious" title="Sem cotação nova há ${fmtMin(r.quote_age_s / 60)}: mercado fechado ou fonte parada">▲ parada ${fmtMin(r.quote_age_s / 60)}</span>` : `<span class="sub">${esc(r.label || "")}</span>`}`;
+    case "key": if (r.news) { const m = r.news.minutes_from_now; return `<span class="sym">${esc(r.key)}</span><span class="sub newsline" title="${esc(r.news.label)}">${m >= 0 ? `▲ ${esc(r.news.short)} em ${fmtMin(m)}` : `▲ ${esc(r.news.short)} há ${-m} min`}</span>`; }
+      return `<span class="sym">${esc(r.key)}</span>${r.quote_age_s > 120 ? `<span class="sub lvl-serious" title="Sem cotação nova há ${fmtMin(r.quote_age_s / 60)}: mercado fechado ou fonte parada">▲ parada ${fmtMin(r.quote_age_s / 60)}</span>` : `<span class="sub">${esc(r.label || "")}</span>`}`;
     case "price": { const p = prevPrice[r.symbol]; const cls = p === undefined || p === r.price ? "" : r.price > p ? "flash-up" : "flash-down"; return `<span class="num ${cls}">${fmt(r.price, r.unit === "pips" ? d : Math.min(d, 3))}</span>`; }
     case "change_day": return `<span class="num ${r.change_day > 0 ? "up" : r.change_day < 0 ? "down" : ""}">${sgn(r.change_day)}%</span><span class="sub num">24h ${sgn(r.change_24h)}%</span>`;
     case "exhaustion_pct": { const p = r.exhaustion_pct; if (p === null || p === undefined) return "—"; const hot = p >= 90; return `<span class="num ${hot ? "lvl-warning" : ""}">${hot ? "▲ " : ""}p${fmt(p, 0)}</span><span class="sub num">z ${sgn(r.exhaustion_z, 1)}</span>`; }
@@ -380,6 +419,7 @@ function cell(r, k) {
 }
 function hitCell(r) {
   const h = r.hit;
+  if (r.news && r.news.block) { const t = r.news.typical; return `<span class="hit news" title="Notícia forte perto (${esc(r.news.label)}). O histórico da situação não vale nessa janela: a volatilidade muda de escala.${t && t.range_ratio ? ` Na hora dessa notícia ${esc(r.key)} costuma mexer ${fmt(t.range_ratio, 1)}× o normal (${t.n} medições).` : ""}">! notícia</span><span class="sub">${t && t.range_ratio ? `costuma ${fmt(t.range_ratio, 1)}× o normal` : "histórico não vale"}</span>`; }
   if (!h) return `<span class="muted tiny" title="Sem casos suficientes nesta situação, ou histórico ainda carregando">— sem base</span>`;
   const cls = h.verdict === "favorável" ? "fav" : h.verdict === "desfavorável" ? "desf" : "inc";
   const side = (o, nm) => o ? `${nm}: ${fmt(o.p * 100, 0)}% (faixa 95% ${fmt(o.lo * 100, 0)}–${fmt(o.hi * 100, 0)}%, ≈${fmt(o.n_eff, 0)} casos indep.)` : `${nm}: —`;
@@ -458,6 +498,48 @@ function renderAlerts() {
   $("#toneSum").innerHTML = tb("positive", "p", `▲ ${cnt("positive")} a favor`) + tb("negative", "n", `▼ ${cnt("negative")} risco`) + tb("neutral", "z", `! ${cnt("neutral")} atenção`);
   const a = all.filter((x) => (alertFilter === "all" || x.kind === alertFilter) && (!toneFilter || (x.tone || "neutral") === toneFilter));
   $("#alerts").innerHTML = a.length ? a.map((x) => { const tone = x.tone || "neutral"; return `<div class="alert ${x.level} tone-${tone}"><span class="ic" aria-label="${tone}">${x.level === "critical" ? "■" : TONE_IC[tone]}</span><span>${x.symbol ? `<b>${esc(snap.rows.find((r) => r.symbol === x.symbol)?.key || x.symbol)}</b> ` : ""}${esc(x.text)}<span class="lv">${LEVEL_TXT[x.level] || ""}</span></span></div>`; }).join("") : `<div class="muted">Nada fora do normal agora.</div>`;
+}
+
+// ---------- agenda e reação ----------
+const SHOW_ASSETS = () => snap.rows.map((r) => r.key);
+function heat(v) { if (v === null || v === undefined) return "var(--surface-2)"; const a = Math.max(0, Math.min(1, (v - 1) / 6)); return `rgba(51,140,237,${(0.12 + 0.78 * a).toFixed(2)})`; }
+function renderNews() {
+  const cs = snap.calendar_status || {}, cal = snap.calendar || [];
+  $("#calNote").textContent = cs.events_stored !== undefined ? `fonte: ForexFactory (semana) + Fed (FOMC) · ${cs.events_stored} eventos guardados${cs.errors && cs.errors.length ? " · " + cs.errors[cs.errors.length - 1] : ""}` : "agenda desligada";
+  let day = "", out = "";
+  const all = SHOW_ASSETS().length;
+  for (const v of cal) {
+    if (v.minutes_from_now < -12 * 60) continue;
+    const d = new Date(v.utc), dk = d.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit" });
+    if (dk !== day) { out += `<div class="ag-day">${esc(dk)}</div>`; day = dk; }
+    const m = v.minutes_from_now, cls = m < -15 ? "past" : (m <= 60 && v.impact === "High" ? "soon" : "");
+    const items = v.items.filter((i) => i.impact !== "Low").slice(0, 3).map((i) => `${esc(i.title_pt)}${i.forecast || i.previous ? ` <span class="num">(proj. ${esc(i.forecast || "—")} · ant. ${esc(i.previous || "—")})</span>` : ""}`).join(" · ");
+    const t = v.typical, top = t && t.top;
+    const typ = top && top.range_ratio ? `<div class="typ">${esc(t.top_asset)} costuma mexer <b>${fmt(top.range_ratio, 1)}×</b> o normal${top.retrace !== null && top.retrace !== undefined && top.n_retrace >= 3 ? ` · devolve o 1º movimento em ${fmt(top.retrace * 100, 0)}%` : ""} <span class="muted">(${t.events} notícias medidas)</span></div>` : "";
+    out += `<div class="ag ${cls}"><span class="num">${hhmm(v.utc)}</span><span class="imp ${v.impact}">${v.impact === "High" ? "alto" : "médio"}</span><span><b>${esc(v.label)}</b><div class="it">${items}</div>${typ}<div class="as">${v.assets.length >= all ? "todos os ativos" : esc(v.assets.join(" · "))}</div></span><span class="num tiny ${m >= 0 && m <= 60 ? "lvl-warning" : "muted"}">${m >= 0 ? "em " + fmtMin(m) : "há " + fmtMin(-m)}</span></div>`;
+  }
+  $("#agenda").innerHTML = out || '<div class="muted">Sem agenda carregada ainda (ou nada de alto/médio impacto nos próximos dias).</div>';
+  const ns = snap.studies?.news, keys = SHOW_ASSETS();
+  if (!ns || !ns.categories.length) { $("#rxTab").innerHTML = ""; $("#rxNote").textContent = ns ? `Ainda sem notícias medidas (${ns.backfill}).` : "Estudo de notícias desligado (modo demo)."; return; }
+  let h = `<thead><tr><th>Notícia</th>${keys.map((k) => `<th>${esc(k.replace("USD", "").replace(/^$/, "USD") || k)}</th>`).join("")}<th title="Média dos ativos: quanto anda em 15 min, em ATRs do M5 de antes">15 min</th></tr></thead><tbody>`;
+  for (const c of ns.categories) {
+    const det = c.category.startsWith("us_") || c.category.endsWith("_provavel");
+    h += `<tr><td>${esc(c.label.replace(" (detectado)", ""))}${det ? '<span class="det" title="Datas inferidas pelo próprio mercado (pico simultâneo nos pares de dólar), não pela agenda">detectado</span>' : ""} <span class="muted">· ${c.events}</span></td>`;
+    for (const k of keys) {
+      const a = c.assets[k];
+      const tt = a ? `${c.label} · ${k}: ${fmt(a.range_ratio, 1)}× o normal na hora seguinte (${a.n} medições)${a.move_15 !== null ? ` · anda ${fmt(a.move_15, 1)} ATR em 15 min` : ""}${a.n_trades ? ` · a favor do 1º candle: ${fmt(a.follow * 100, 0)}% · contra: ${fmt(a.fade * 100, 0)}% (${a.n_trades} casos)` : ""}${a.n_retrace ? ` · devolve o 1º movimento: ${fmt(a.retrace * 100, 0)}%` : ""}` : "sem medição";
+      h += a && a.range_ratio ? `<td class="v" style="background:${heat(a.range_ratio)}" title="${esc(tt)}">${fmt(a.range_ratio, 1)}</td>` : `<td class="muted">·</td>`;
+    }
+    h += `<td class="num">${c.all.move_15 !== null && c.all.move_15 !== undefined ? fmt(c.all.move_15, 1) : "—"}</td></tr>`;
+  }
+  $("#rxTab").innerHTML = h + "</tbody>";
+  $("#rxNote").innerHTML = `Número = amplitude da hora seguinte à notícia ÷ amplitude normal desse mesmo horário (20 dias antes). 1 = normal. Passe o mouse para ver quanto anda em 15 min e se o 1º movimento de 5 min continua ou devolve. ${ns.measured} medições guardadas · histórico de 2 anos: ${esc(ns.backfill)}. Cresce sozinho a cada notícia com o painel aberto.`;
+}
+function renderForward() {
+  const f = snap.studies?.forward;
+  if (!f || !f["favorável"]) { $("#forward").innerHTML = '<div class="muted tiny">Começa a contar com o painel aberto (não grava no modo demo).</div>'; return; }
+  const row = (k, lab) => { const x = f[k]; return `<tr><td>${lab}</td><td>${x.logged}</td><td>${x.resolved}</td><td class="${x.hit === null ? "" : (x.need !== null && x.hit > x.need ? "lvl-good" : "lvl-critical")}">${x.hit === null ? "—" : fmt(x.hit * 100, 0) + "%"}</td><td>${x.predicted === null ? "—" : fmt(x.predicted * 100, 0) + "%"}</td><td>${x.need === null ? "—" : fmt(x.need * 100, 0) + "%"}</td></tr>`; };
+  $("#forward").innerHTML = `<table class="fw"><thead><tr><th>Veredito</th><th>anotados</th><th>conferidos</th><th>acerto real</th><th>histórico dizia</th><th>precisa</th></tr></thead><tbody>${row("favorável", '<span class="lvl-good">favorável</span>')}${row("inconclusivo", '<span class="lvl-warning">inconclusivo</span>')}${row("desfavorável", '<span class="lvl-critical">desfavorável</span>')}</tbody></table><div class="tiny muted" style="margin-top:4px">Um registro por ativo a cada candle de 5 min (casos vizinhos se sobrepõem). Perto de notícia fica à parte: ${f.perto_de_noticia.resolved} conferidos${f.perto_de_noticia.hit !== null ? `, ${fmt(f.perto_de_noticia.hit * 100, 0)}% de acerto` : ""}. Leve a sério só depois de semanas.</div>`;
 }
 
 // ---------- estudos ----------
@@ -660,7 +742,7 @@ function apply(s) {
   const errs = s.source_status?.errors; if (errs && errs.length) warns.push("Falhas recentes na coleta: " + errs[errs.length - 1]);
   const ws = s.source_status?.ws; if (ws && Object.values(ws).some((v) => v !== "conectado")) warns.push(`WebSocket Exness: ticks ${ws.ticks}, eventos ${ws.events}.`);
   $("#warnBanner").style.display = warns.length ? "block" : "none"; $("#warnBanner").textContent = warns.join("  ");
-  renderClock(s.clock); renderTable(); renderAccount(); renderAlerts(); renderStudies(); renderDetail(false);
+  renderClock(s.clock); renderTable(); renderAccount(); renderAlerts(); renderNews(); renderStudies(); renderForward(); renderDetail(false);
   $("#genInfo").textContent = `Snapshot ${s.generated_utc} · fonte ${s.source}${s.source_status?.rest_calls_last_min !== undefined ? ` · ${s.source_status.rest_calls_last_min} chamadas REST no último minuto` : ""}`;
 }
 function connect() {

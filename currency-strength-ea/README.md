@@ -205,8 +205,21 @@ e valor do pip para US$ com o preço atual. Assume conta em USD.
 | Acerto hist. 1:1 | quantas vezes um trade 1:1 (alvo = stop = 1 ATR M5, até 1 h) deu certo quando o ativo esteve na mesma situação de agora: lado do VWAP, sentido dos últimos 15 min e período do dia, nos últimos ~30 dias. Mostra o melhor lado e o acerto mínimo para empatar com o spread. Verde = acima do mínimo com folga estatística (intervalo de 95%, pelo menos 40 casos independentes); vermelho = abaixo; amarelo = sem diferença clara | M5, `src/live_study.py` |
 | Estudos | força do dia (movimento desde a abertura ÷ amplitude típica de 20 dias, e quanto da amplitude já foi usada); mapa de correlação de retornos de 15 min em 10 dias; pares correlacionados; leitura resumida | M5 / H1 |
 | Minha conta hoje | resultado fechado e flutuante, acerto, payoff, sequência de perdas, drawdown, uso do limite diário | MT5 ou Exness |
+| Agenda econômica | notícias de alto e médio impacto da semana (ForexFactory) e reuniões do FOMC (site do Fed), em português, com projeção e valor anterior, os ativos afetados e a reação típica medida; na tabela, o ativo mostra "▲ CPI em 12 min" e a coluna de acerto vira "notícia" de 30 min antes até 15 min depois | `src/econ_calendar.py` |
+| Reação típica a notícias | para cada tipo de notícia × ativo: quantas vezes a hora seguinte mexe em relação ao normal do horário, quanto anda em 15 min (ATR), se o 1º candle de 5 min continua ou devolve | `src/news_study.py` |
+| Validação ao vivo | a cada candle de 5 min anota o veredito da coluna de acerto e confere 1 h depois se o trade 1:1 deu certo: mostra o acerto real de "favorável", "inconclusivo" e "desfavorável" | `src/forward_check.py` |
 | Alertas | cor pelo sentido: verde = alta ou a favor, vermelho = baixa ou risco, amarelo = atenção; limite diário, HMR (Exness), janelas de notícia, volume, exaustão, virada de polaridade, nível próximo, custo, fluxo, derivativos cripto, acerto histórico favorável, dia muito esticado | `src/live_metrics.py` |
 | Detalhe do ativo | sparkline com níveis, CVD de BTC/ETH, perfil horário, derivativos, calculadora de lote em pontos, diário | — |
+
+**Estudos que acumulam.** Tudo fica no banco local (`data/currency_strength.db`, fora do git e
+preservado pelo `mac/atualizar.sh`): cada semana de agenda lida, cada notícia medida (uma vez só) e
+cada veredito conferido. Na primeira execução o painel também baixa ~2 anos de H1 em segundo plano
+(uns 5 minutos) e mede as reuniões do FOMC desse período e os dias de dado forte dos EUA às 08:30 e
+10:00 de NY, detectados pelo pico simultâneo nos pares de dólar e no ouro (rótulo "detectado"; sexta
+entre os dias 1 e 7 vira "provável payroll"). A partir daí, cada CPI, payroll, PPI, FOMC etc. com o
+painel aberto entra com a agenda oficial e medição em M5. O ForexFactory não informa o valor
+divulgado, então o estudo mede o tamanho e o comportamento da reação, não a direção pela surpresa.
+`--no-calendar` desliga tudo isso.
 
 **Acerto histórico não é previsão.** Os casos vizinhos se sobrepõem (o estudo conta casos
 independentes, não candles), são poucos dias, e o "favorável" muitas vezes só reflete a tendência

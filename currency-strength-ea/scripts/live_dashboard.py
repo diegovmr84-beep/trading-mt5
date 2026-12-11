@@ -195,6 +195,7 @@ def main() -> None:
                     help="fuso em que o 'dia' da conta começa à meia-noite (padrão: Brasília)")
     ap.add_argument("--interval", type=float, default=2.0, help="segundos entre atualizações")
     ap.add_argument("--slow-every", type=float, default=60.0, help="segundos entre recálculos pesados")
+    ap.add_argument("--no-calendar", action="store_true", help="não busca a agenda econômica nem grava estudos")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
@@ -215,8 +216,24 @@ def main() -> None:
         crypto = okx_flows_for(keys)
         for f in crypto.values():
             f.start()
+    # agenda econômica + estudos que acumulam no banco local (no demo nada é gravado)
+    from src.econ_calendar import EconCalendar
+    from src.news_study import NewsStudy, backfill_long
+    from src.study_store import StudyStore
+
+    store = None if source == "demo" or args.no_calendar else StudyStore(config.DB_PATH)
+    calendar = None if args.no_calendar else EconCalendar(store=store).start()
+    news = None if source == "demo" or args.no_calendar else NewsStudy(store=store, watch=keys)
     opts = dict(slow_every_s=args.slow_every, crypto_flow=crypto, daily_loss_limit=args.daily_loss or None,
-                max_trades=args.max_trades or None, account_day_tz=args.account_day_tz)
+                max_trades=args.max_trades or None, account_day_tz=args.account_day_tz,
+                calendar=calendar, news=news, store=store)
+
+    def start_backfill(engine: Engine) -> None:
+        if news is None:
+            return
+        keys_ok = [k for k, _ in engine.watch]
+        threading.Thread(target=lambda: (time.sleep(90), backfill_long(news, calendar, engine.src, keys_ok, store)),
+                         daemon=True, name="news-backfill").start()
 
     def report(engine: Engine) -> None:
         if engine.missing:
@@ -238,6 +255,7 @@ def main() -> None:
         src = PublicSource(spreads=parse_spreads(args.spreads))
         engine = Engine(src, keys, **opts)
         report(engine)
+        start_backfill(engine)
         run_loop(engine, state, args.interval)
         return
 
@@ -250,6 +268,7 @@ def main() -> None:
         if no_api:
             print(f"A Trader API da Exness não cobre índices ({', '.join(no_api)}): para eles use --source mt5.")
         report(engine)
+        start_backfill(engine)
         run_loop(engine, state, args.interval)
         return
 
