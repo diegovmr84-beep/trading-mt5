@@ -33,7 +33,7 @@ FED_REFRESH_S = 24 * 3600
 COUNTRY_PT = {"USD": "EUA", "EUR": "Zona do Euro", "GBP": "Reino Unido", "JPY": "Japão", "AUD": "Austrália",
               "NZD": "Nova Zelândia", "CAD": "Canadá", "CHF": "Suíça", "CNY": "China", "ALL": "Global"}
 ALL_ASSETS = ("XAUUSD", "XAGUSD", "UKOIL", "USOIL", "BTCUSD", "ETHUSD",
-              "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF")
+              "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "USTEC", "US500", "US30", "JP225")
 DIRECT = {
     "USD": ALL_ASSETS,
     "EUR": ("EURUSD", "USDCHF"),

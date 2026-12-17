@@ -53,7 +53,21 @@ FEEDS: dict[str, tuple[str, str]] = {
     "USDCAD": ("yahoo", "CAD=X"),
     "USDCHF": ("yahoo", "CHF=X"),
     "UKOIL": ("yahoo", "BZ=F"),
+    # índices: Nasdaq 100 e S&P 500 pelos perpétuos dos ETFs QQQ e SPY na OKX (tempo real,
+    # negócios reais), na escala do índice; Dow pelo futuro mini da CME na Yahoo
+    "USTEC": ("okx", "QQQ-USDT-SWAP"),
+    "US500": ("okx", "SPY-USDT-SWAP"),
+    "US30": ("yahoo", "YM=F"),
 }
+
+INDEX_KEYS = ("USTEC", "US500", "US30")
+# índice = ETF × razão. A razão (≈ 41 e ≈ 10) muda devagar (dividendos, taxa do ETF): é
+# recalculada com os fechamentos diários da Yahoo; o número fixo só vale se a Yahoo falhar.
+SCALE_REF = {"USTEC": ("^NDX", "QQQ", 41.07), "US500": ("^GSPC", "SPY", 10.01)}
+SCALE_REFRESH_S = 6 * 3600
+# histórico longo (2 anos de H1) para o estudo de notícias: futuros da CME na Yahoo
+# (os perpétuos dos ETFs na OKX são de 2026). Atraso não importa para histórico.
+LONG_FEED = {"USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F"}
 
 # casas decimais, tamanho do contrato (1 lote) na Exness e spread TÍPICO da conta
 # Standard da Exness, em preço. Estimativas: corrija com --spreads se a sua conta
@@ -71,12 +85,33 @@ SPEC: dict[str, tuple[int, float, float]] = {
     "USOIL": (2, 1000.0, 0.03),
     "BTCUSD": (2, 1.0, 15.0),
     "ETHUSD": (2, 1.0, 1.5),
+    "USTEC": (2, 1.0, 1.5),
+    "US500": (2, 1.0, 0.5),
+    "US30": (2, 1.0, 2.5),
 }
 
 SOURCE_NOTE = {
     "okx": "OKX perpétuo (negócios reais, 24/7)",
     "yahoo": "Yahoo Finance",
 }
+INDEX_NOTE = {
+    "USTEC": "≈ perpétuo do QQQ na OKX × razão Nasdaq 100 / QQQ (tempo real; o nível pode diferir alguns pontos da Exness)",
+    "US500": "≈ perpétuo do SPY na OKX × razão S&P 500 / SPY (tempo real; o nível pode diferir alguns pontos da Exness)",
+    "US30": "futuro mini Dow (YM) da CME via Yahoo: preço do futuro e cotação ATRASADA",
+}
+
+
+def cme_open(index: pd.DatetimeIndex) -> np.ndarray:
+    """True onde os índices da CME negociam: domingo 18:00 a sexta 17:00 de NY, com a pausa
+    diária das 17:00 às 18:00. Os perpétuos da OKX negociam 24/7; fora disso é ruído."""
+    if len(index) == 0:
+        return np.zeros(0, dtype=bool)
+    from src.market_hours import us_dst
+
+    local = index.tz_convert("UTC").tz_localize(None) - pd.to_timedelta(np.where(us_dst(index), 4, 5), unit="h")
+    wd, h = local.weekday, local.hour
+    closed = (h == 17) | ((wd == 4) & (h >= 17)) | (wd == 5) | ((wd == 6) & (h < 18))
+    return ~np.asarray(closed)
 
 
 def parse_spreads(text: str | None) -> dict[str, float]:
@@ -177,6 +212,7 @@ class PublicSource:
         self._yahoo_lock = threading.Lock()
         self._yahoo_next = 0.0        # monotonic: próxima chamada permitida
         self._yahoo_cool = 0.0        # pausa crescente depois de 429
+        self.scale: dict[str, tuple[float, float, str]] = {}   # índice -> (razão, monotonic, origem)
 
     # -- HTTP ------------------------------------------------------------------------
     def _get_json(self, url: str, params: dict | None = None, timeout: float = 10.0) -> dict:
@@ -221,6 +257,50 @@ class PublicSource:
             err = (j.get("chart") or {}).get("error")
             raise RuntimeError(f"Yahoo {symbol}: {err}")
         return res[0]
+
+    # -- índices -------------------------------------------------------------------------
+    def ratio(self, key: str) -> float:
+        """Razão índice / ETF (1.0 para quem não é índice via ETF)."""
+        ref = SCALE_REF.get(key)
+        if ref is None:
+            return 1.0
+        cur = self.scale.get(key)
+        if cur is not None and time.monotonic() - cur[1] < SCALE_REFRESH_S:
+            return cur[0]
+        idx_sym, etf_sym, fallback = ref
+        try:
+            closes = []
+            for sym in (idx_sym, etf_sym):
+                r = self._yahoo(sym, {"interval": "1d", "range": "5d"})
+                q = r["indicators"]["quote"][0]["close"]
+                closes.append({datetime.fromtimestamp(t, UTC).date(): c for t, c in zip(r["timestamp"], q) if c})
+            common = sorted(set(closes[0]) & set(closes[1]))
+            if not common:
+                raise RuntimeError("sem fechamento comum")
+            val, src = closes[0][common[-1]] / closes[1][common[-1]], f"fechamento de {common[-1]:%d/%m}"
+            if not 0.8 * fallback < val < 1.25 * fallback:
+                raise RuntimeError(f"razão estranha {val:.2f}")
+        except Exception as exc:  # noqa: BLE001
+            self.errors.append(f"{datetime.now(UTC):%H:%M:%S} escala {key}: {exc}")
+            if cur is not None:
+                self.scale[key] = (cur[0], time.monotonic() - SCALE_REFRESH_S + 900, cur[2])  # tenta de novo em 15 min
+                return cur[0]
+            val, src = fallback, "valor fixo (Yahoo indisponível)"
+            self.scale[key] = (val, time.monotonic() - SCALE_REFRESH_S + 900, src)
+            return val
+        self.scale[key] = (val, time.monotonic(), src)
+        return val
+
+    def _index_df(self, key: str, df: pd.DataFrame) -> pd.DataFrame:
+        """Põe o ETF na escala do índice e tira os candles com a CME fechada."""
+        if key not in INDEX_KEYS or df.empty:
+            return df
+        df = df[cme_open(df.index)]
+        r = self.ratio(key)
+        if r != 1.0:
+            df = df.copy()
+            df[["open", "high", "low", "close"]] *= r
+        return df
 
     # -- interface comum ------------------------------------------------------------------
     def resolve(self, keys: list[str], suffix: str = "") -> dict[str, str | None]:
@@ -267,9 +347,10 @@ class PublicSource:
         ts = 10 ** -digits
         prov = FEEDS[symbol][0]
         label = PROFILES[symbol].label if symbol in PROFILES else symbol
+        note = INDEX_NOTE.get(symbol, SOURCE_NOTE[prov])
         return {"digits": digits, "point": ts, "tick_size": ts, "tick_value": contract * ts, "tick_value_in_quote": True,
                 "contract_size": contract, "volume_min": 0.01, "volume_step": 0.01, "volume_max": 200.0,
-                "description": f"{label} · {SOURCE_NOTE[prov]} · spread estimado"}
+                "description": f"{label} · {note} · spread estimado"}
 
     # -- candles -----------------------------------------------------------------------
     def _okx_history(self, inst: str, tf: str, n: int) -> pd.DataFrame:
@@ -314,8 +395,9 @@ class PublicSource:
             if cached is None:
                 self.log(f"  histórico {symbol} {tf}...")
                 df = self._okx_history(sym, tf, BARS[tf]) if prov == "okx" else self._yahoo_history(sym, tf)
+                df = self._index_df(symbol, df)
             else:
-                new = self._okx_recent(sym, tf) if prov == "okx" else self._yahoo_recent(sym, tf)
+                new = self._index_df(symbol, self._okx_recent(sym, tf) if prov == "okx" else self._yahoo_recent(sym, tf))
                 df = pd.concat([cached[cached.index < new.index[0]], new]) if len(new) else cached
         except Exception as exc:
             self.errors.append(f"{datetime.now(UTC):%H:%M:%S} {symbol} {tf}: {exc}")
@@ -332,6 +414,9 @@ class PublicSource:
         """H1 longo (até ~2 anos) para o estudo retroativo de notícias. Não entra no cache
         da tela; chamada uma vez, em segundo plano."""
         prov, sym = FEEDS[symbol]
+        if symbol in LONG_FEED:
+            res = self._yahoo(LONG_FEED[symbol], {"interval": "60m", "range": "2y" if days > 365 else "1y"})
+            return _yahoo_to_df(res, "1h")
         if prov == "okx":
             return self._okx_history(sym, "H1", days * 24)
         res = self._yahoo(sym, {"interval": "60m", "range": "2y" if days > 365 else "1y"})
@@ -346,7 +431,7 @@ class PublicSource:
         after = int((t + timedelta(minutes=65)).timestamp() * 1000)
         rows = self._okx("/api/v5/market/history-candles", {"instId": sym, "bar": "5m", "limit": 100, "after": after})
         time.sleep(0.11)  # limite público: 20 consultas / 2 s
-        return _okx_rows_to_df(rows)
+        return self._index_df(symbol, _okx_rows_to_df(rows))
 
     @staticmethod
     def _refresh(symbol: str, tf: str) -> float:
@@ -411,10 +496,13 @@ class PublicSource:
         if not insts:
             return
         rows = self._okx("/api/v5/market/tickers", {"instType": "SWAP"})
+        cme = bool(cme_open(pd.DatetimeIndex([pd.Timestamp.now(tz=UTC)]))[0])
         for r in rows:
             k = insts.get(r.get("instId"))
             if k and r.get("bidPx") and r.get("askPx"):
-                mid = (float(r["bidPx"]) + float(r["askPx"])) / 2
+                if k in INDEX_KEYS and not cme:
+                    continue   # CME fechada: a cotação fica parada, como na corretora
+                mid = (float(r["bidPx"]) + float(r["askPx"])) / 2 * self.ratio(k)
                 self._set_tick(k, mid, datetime.fromtimestamp(int(r["ts"]) / 1000, UTC))
 
     def _poll_yahoo(self, sym: str) -> None:
@@ -447,6 +535,14 @@ class PublicSource:
 
     def tick(self, symbol: str) -> dict | None:
         t = self.last.get(symbol)
+        if t is None and symbol in INDEX_KEYS:
+            # CME fechada desde que o painel abriu: último preço do horário aberto, com a hora dele
+            with self.lock:
+                m1 = self.cache.get((symbol, "M1"))
+            if m1 is not None and not m1.empty:
+                p, half = float(m1["close"].iloc[-1]), self.spread.get(symbol, 0.0) / 2
+                ts = (m1.index[-1] + pd.Timedelta(minutes=1)).to_pydatetime()
+                return {"bid": p - half, "ask": p + half, "time_utc": ts, "spread_estimated": True}
         return dict(t) if t else None
 
     def ticks(self, symbol: str) -> pd.DataFrame:

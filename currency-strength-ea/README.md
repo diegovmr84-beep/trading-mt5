@@ -110,7 +110,7 @@ depois o que funciona.
 
 | Fonte | Ativos | Conta | Requisito |
 |---|---|---|---|
-| `--source public` | ouro, prata, BTC, ETH, WTI (OKX, negócios reais), moedas e Brent (Yahoo) | **não lê** | nada: sem conta e sem chave; spread **estimado** |
+| `--source public` | ouro, prata, BTC, ETH, WTI (OKX, negócios reais), moedas e Brent (Yahoo), índices USTEC/US500 (OKX, aproximados) e US30 (Yahoo, atrasado) | **não lê** | nada: sem conta e sem chave; spread **estimado** |
 | `--source exness` | metais, Brent, cripto, moedas (**sem índices**) | saldo, posições, trades do dia, períodos de margem alta (HMR) | chave da Exness Trader API com escopo **Trading** |
 | `--source mt5` | todos, inclusive USTEC/US30/US500/JP225 via `--assets` | saldo, posições, trades do dia | MetaTrader 5 de desktop aberto no Windows |
 | `--source demo` / `--demo` | todos, **sintético** | conta fictícia | nada; faixa amarela "DEMO" o tempo todo |
@@ -121,6 +121,17 @@ prata vêm dos perpétuos da OKX, que podem ter um pequeno ágio sobre o spot), 
 conta Standard da Exness (corrija com `--spreads EURUSD=0.9,XAUUSD=0.25`, em pips nas moedas) e não
 mostra a conta. As moedas do Yahoo atualizam a cada ~20 s e não têm volume; o Brent (futuro BZ=F)
 pode ter alguns minutos de atraso.
+
+**Índices na fonte pública.** Nenhuma fonte gratuita entrega o índice em tempo real, então:
+- **USTEC** = perpétuo do ETF QQQ na OKX × (Nasdaq 100 ÷ QQQ, ≈ 41), e **US500** = perpétuo do SPY ×
+  (S&P 500 ÷ SPY, ≈ 10). A razão é recalculada com os fechamentos diários. Tempo real, com fluxo real
+  de agressão; movimentos, ATR e níveis valem, mas o preço pode diferir alguns pontos da Exness.
+  (Cuidado: o perpétuo `SPX` da OKX é uma criptomoeda, não o S&P 500.)
+- **US30** = futuro mini Dow (YM) da CME pela Yahoo: preço do futuro (pequeno ágio sobre o índice) e
+  cotação **atrasada**. Bom para contexto e estudos, não para timing de entrada.
+- Fora do horário da CME (sexta 17:00 a domingo 18:00 de NY e a pausa diária das 17:00) os candles
+  são descartados e a cotação fica parada, como na corretora.
+- Para os índices com o preço exato da Exness, use `--source mt5` no Windows.
 
 A documentação da Exness Trader API diz que market data e trading **não cobrem índices nem ações**.
 Só contas elegíveis e verificadas conseguem criar chave com escopo Trading; se o Key Management só

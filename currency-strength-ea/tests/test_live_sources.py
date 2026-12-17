@@ -163,9 +163,9 @@ def test_fonte_exness_monta_snapshot_com_o_contrato_oficial():
 
 # --- metais, cripto e moedas (fonte padrão: Trader API, sem índices) ----------------
 
-def test_watchlist_padrao_sem_indices_e_com_moedas():
+def test_watchlist_padrao_com_indices_dos_eua_e_moedas():
     from src.live_assets import DEFAULT_WATCHLIST
-    assert not {"USTEC", "US30", "US500", "JP225"} & set(DEFAULT_WATCHLIST)
+    assert {"USTEC", "US30", "US500"} <= set(DEFAULT_WATCHLIST) and "JP225" not in DEFAULT_WATCHLIST
     assert {"XAGUSD", "ETHUSD", "EURUSD", "USDJPY", "UKOIL"} <= set(DEFAULT_WATCHLIST)
 
 
@@ -291,3 +291,21 @@ def test_yahoo_candle_em_andamento_alinhado():
     df = _yahoo_to_df(res, "5min")
     assert len(df) == 2 and df.index[-1].minute == 0 and df.index[-1].second == 0
     assert df["close"].iloc[-1] == 1.125 and df["high"].iloc[-1] == 1.15
+
+
+def test_indices_horario_da_cme_e_escala_do_etf():
+    import pandas as pd
+    from src.public_source import PublicSource, cme_open
+
+    idx = pd.DatetimeIndex(pd.to_datetime([
+        "2026-12-16 15:00", "2026-12-16 22:30",   # quarta: aberto; 17:30 de NY = pausa diária
+        "2026-12-18 22:30", "2026-12-19 15:00",   # sexta depois das 17:00 de NY e sábado: fechado
+        "2026-12-20 22:00", "2026-12-20 23:30",   # domingo 17:00 fechado; 18:30 de NY aberto
+        "2026-07-15 21:30",                       # verão: 17:30 de NY = pausa
+    ], utc=True))
+    assert list(cme_open(idx)) == [True, False, False, False, False, True, False]
+    src = PublicSource.__new__(PublicSource)
+    src.scale = {"USTEC": (41.0, 1e18, "teste")}
+    df = pd.DataFrame({"open": 600.0, "high": 601.0, "low": 599.0, "close": 600.5, "tick_volume": 5.0}, index=idx)
+    out = src._index_df("USTEC", df)
+    assert len(out) == 2 and out["close"].iloc[0] == 600.5 * 41.0 and out["tick_volume"].iloc[0] == 5.0

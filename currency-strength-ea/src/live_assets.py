@@ -1,4 +1,4 @@
-"""Perfis dos ativos do dashboard (metais, Brent, cripto, pares de moedas; índices só via MT5).
+"""Perfis dos ativos do dashboard (metais, Brent, cripto, pares de moedas e índices dos EUA).
 
 Cada perfil diz:
 - `anchor`: quando começa o "dia" do ativo, para Δ do dia, máxima/mínima do
@@ -12,7 +12,7 @@ Cada perfil diz:
   pares europeus isso é a faixa da Ásia antes da abertura de Londres.
 - `api`: se a Trader API da Exness entrega cotação desse ativo. A documentação
   oficial diz que a cobertura atual EXCLUI índices e ações: USTEC, US30, US500
-  e JP225 só chegam pelo MT5.
+  e JP225 chegam pelo MT5 ou, aproximados, pela fonte pública (`src/public_source.py`).
 """
 
 from __future__ import annotations
@@ -63,8 +63,8 @@ PROFILES: dict[str, AssetProfile] = {p.key: p for p in [
 
 FX_MAJORS = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF")
 
-# Padrão para a Trader API da Exness (sem índices). Índices e USOIL via --assets com --source mt5.
-DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", *FX_MAJORS]
+# Padrão. Índices dos EUA: fonte pública (aproximados) ou MT5; a Trader API da Exness não os tem.
+DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", *FX_MAJORS, "USTEC", "US500", "US30"]
 
 # Nomes alternativos usados por corretoras para o mesmo ativo.
 ALIASES = {

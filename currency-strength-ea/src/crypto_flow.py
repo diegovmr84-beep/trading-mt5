@@ -39,6 +39,9 @@ OKX_MARKETS = {
     "XAUUSD": ("XAU-USDT-SWAP", 0.001, 50_000.0),
     "XAGUSD": ("XAG-USDT-SWAP", 0.01, 25_000.0),
     "USOIL": ("CL-USDT-SWAP", 0.1, 25_000.0),
+    # índices pelos perpétuos dos ETFs (1 ação por contrato): agressão real na OKX
+    "USTEC": ("QQQ-USDT-SWAP", 1.0, 25_000.0),
+    "US500": ("SPY-USDT-SWAP", 1.0, 25_000.0),
 }
 CRYPTO_ONLY_STATS = {"BTCUSD", "ETHUSD"}  # rubik (OI por moeda, long/short) só existe para cripto
 CT_VAL = OKX_MARKETS["BTCUSD"][1]
