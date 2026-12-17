@@ -24,6 +24,7 @@ from src import forward_check
 from src import live_clock as clock
 from src import live_metrics as lm
 from src import live_study as study
+from src import surprise_study as surp
 from src.live_assets import profile_for, usd_per_quote
 
 UTC = timezone.utc
@@ -93,6 +94,11 @@ class Engine:
         self._last_logged: dict[str, pd.Timestamp] = {}
         self._forward: dict = {}
         self.study_errors: list[str] = []
+        # stop (= alvo) em ATRs do M5 escolhido no painel: muda a coluna de acerto, custo e alertas
+        k = (store.meta_get("stop_k") if store is not None else None) or "1"
+        self.stop_k = int(k) if k in ("1", "2", "3") else 1
+        self._past: list[dict] = []           # notícias dos últimos 7 dias, para lançar o valor divulgado
+        self._surprise: dict = {}
         self._info = {s: source.symbol_info(s) for _, s in self.watch}
         self.src.detect_offset([s for _, s in self.watch])
 
@@ -105,10 +111,12 @@ class Engine:
             h1 = self.src.rates(s, "H1")
             prof = profile_for(key)
             closed = m5[m5.index + pd.Timedelta(minutes=5) <= now] if not m5.empty else m5
-            try:
-                base = study.build_base(closed, prof.anchor)
-            except Exception:
-                base = None
+            base = {}
+            for k in study.STOP_KS:
+                try:
+                    base[k] = study.build_base(closed, prof.anchor, k=k)
+                except Exception:
+                    base[k] = None
             self._slow[s] = {"m5": m5, "h1": h1, "profile": lm.hourly_profile(m5), "study": base,
                              "typical_range": study.typical_daily_range(h1, prof.anchor, now)}
             if not m5.empty:
@@ -150,21 +158,86 @@ class Engine:
         return out
 
     def _release_views(self, now: datetime) -> list[dict]:
-        """Agenda de ontem até +7 dias, só do que mexe nos ativos da lista."""
+        """Agenda de ontem até +7 dias, só do que mexe nos ativos da lista, com o valor divulgado
+        (se você lançou) e o que os ativos fizeram antes quando o dado veio acima/abaixo."""
         if self.calendar is None:
             return []
         if self._releases_at is None or time.monotonic() - self._releases_at >= 30:
             keys = {k for k, _ in self.watch}
-            rels = []
-            for r in self.calendar.releases(now - timedelta(days=1), now + timedelta(days=7)):
+            watch = [k for k, _ in self.watch]
+            actuals = {(a["release_id"], a["title"]): a for a in self.store.actuals()} if self.store is not None else {}
+            if self.news is not None and actuals:
+                try:
+                    self._surprise = surp.build(list(actuals.values()), self.news.rows())
+                except Exception as exc:  # noqa: BLE001
+                    self.study_errors = (self.study_errors + [f"surpresa: {type(exc).__name__}: {exc}"])[-5:]
+            rels, past = [], []
+            for r in self.calendar.releases(now - timedelta(days=7), now + timedelta(days=7)):
                 mine = sorted(set(r["assets"]) & keys)
                 if not mine or not (r["impact"] in ("High", "Medium")):
                     continue
-                typ = self.news.typical(r["category"], mine) if self.news is not None else None
-                rels.append({**r, "assets": mine, "typical": typ})
-            self._releases, self._releases_at = rels, time.monotonic()
+                items = []
+                for i in r["items"]:
+                    a = actuals.get((r["id"], i["title"]))
+                    it = {**i, "actual": a["actual"] if a else None, "sign": a["sign"] if a else None,
+                          "basis": a["basis"] if a else None}
+                    if i["impact"] != "Low" and (i.get("forecast") or i.get("previous")):
+                        s1, s2 = (surp.outlook(self._surprise, r["currency"], i["title"], sg, [k for k in watch if k in mine])
+                                  for sg in (1, -1))
+                        it["if_above"], it["if_below"] = surp.outlook_text(s1), surp.outlook_text(s2)
+                        if a and a["sign"] is not None:
+                            it["after"] = surp.outlook_text(surp.outlook(self._surprise, r["currency"], i["title"], a["sign"], mine))
+                    items.append(it)
+                r = {**r, "assets": mine, "items": items}
+                if r["utc"] <= now and any(i.get("forecast") or i.get("previous") for i in items):
+                    past.append(r)
+                if r["utc"] >= now - timedelta(days=1):
+                    typ = self.news.typical(r["category"], mine) if self.news is not None else None
+                    rels.append({**r, "typical": typ})
+            self._releases, self._past, self._releases_at = rels, past, time.monotonic()
         return [{**ec.release_view(r, now, r.get("typical")), "minutes_from_now": round((r["utc"] - now).total_seconds() / 60)}
                 for r in self._releases]
+
+    def actuals_form(self, now: datetime) -> list[dict]:
+        """Itens das notícias que já saíram (7 dias), mais recentes primeiro, para digitar o valor."""
+        out = []
+        for r in sorted(self._past, key=lambda r: r["utc"], reverse=True):
+            for i in r["items"]:
+                if i["impact"] == "Low" or not (i.get("forecast") or i.get("previous")):
+                    continue
+                out.append({"release_id": r["id"], "utc": r["utc"], "label": r["label"], "impact": i["impact"],
+                            "title": i["title"], "title_pt": i["title_pt"], "forecast": i.get("forecast"),
+                            "previous": i.get("previous"), "actual": i.get("actual"), "sign": i.get("sign"),
+                            "basis": i.get("basis"), "after": i.get("after"),
+                            "measuring": (now - r["utc"]).total_seconds() < 65 * 60})
+        return out[:60]
+
+    def set_actual(self, release_id: str, title: str, actual: str) -> dict:
+        """Grava (ou apaga, se vazio) o valor divulgado de um item da agenda."""
+        if self.store is None:
+            raise ValueError("sem banco (modo demo ou --no-calendar): nada é gravado")
+        if self.calendar is None:
+            raise ValueError("agenda desligada")
+        rel = next((r for r in self.calendar.releases() if r["id"] == release_id), None)
+        if rel is None:
+            raise ValueError("notícia não encontrada na agenda guardada")
+        if not str(actual or "").strip():
+            self.store.delete_actual(release_id, title)
+            self._releases_at = None
+            return {"deleted": True}
+        row = surp.make_row(rel, title, actual)
+        if row is None:
+            raise ValueError("valor não reconhecido (use, por exemplo, 0.3%, 227K, -1.2, 52.4)")
+        self.store.save_actual(row)
+        self._releases_at = None   # a agenda e o estudo refazem na próxima atualização
+        return {"sign": row["sign"], "basis": row["basis"], "value": row["value"]}
+
+    def set_stop_k(self, k: int) -> None:
+        if int(k) not in study.STOP_KS:
+            raise ValueError("stop deve ser 1, 2 ou 3 ATRs")
+        self.stop_k = int(k)
+        if self.store is not None:
+            self.store.meta_set("stop_k", str(self.stop_k))
 
     def _asset_news(self, key: str, views: list[dict]) -> dict | None:
         """Notícia forte mais próxima deste ativo entre 15 min atrás e 60 min à frente."""
@@ -178,8 +251,12 @@ class Engine:
         if best is None:
             return None
         per = ((best.get("typical") or {}).get("per_asset") or {}).get(key)
+        realized = [{"title_pt": i["title_pt"], "actual": i["actual"], "forecast": i.get("forecast"),
+                     "previous": i.get("previous"), "sign": i["sign"],
+                     "basis": i.get("basis"), "after": i.get("after")}
+                    for i in best["items"] if i.get("actual") and i.get("sign") is not None]
         return {"label": best["label"], "short": best.get("short"), "category": best["category"], "minutes_from_now": best["minutes_from_now"],
-                "utc": best["utc"], "typical": per, "block": -15 <= best["minutes_from_now"] <= 30}
+                "utc": best["utc"], "typical": per, "block": -15 <= best["minutes_from_now"] <= 30, "realized": realized}
 
     # -- por ativo -------------------------------------------------------------------
     def _row(self, key: str, s: str, now: datetime, views: list[dict] | None = None) -> dict:
@@ -258,16 +335,33 @@ class Engine:
         # --- estudos: acerto histórico na situação atual e força do dia
         p15 = lm.price_at_or_before(m1, now - timedelta(minutes=15))
         st_side, st_mom, st_bucket = study.current_state(price, vw, p15, now)
-        need = row["breakeven_1atr"]
-        row["hit"] = study.hit_rate(slow.get("study"), st_side, st_mom, st_bucket, need)
-        row["news"] = self._asset_news(key, views or [])
-        if self.store is not None and row["hit"] and atr_m5:
+        bases = slow.get("study") or {}
+        k_sel = self.stop_k
+        need_by_k = {k: (None if (spread is None or not atr_m5) else lm.breakeven_hit_rate(k * atr_m5, spread)) for k in study.STOP_KS}
+        hit_by_k = {}
+        for k in study.STOP_KS:
+            h = study.hit_rate(bases.get(k), st_side, st_mom, st_bucket, need_by_k[k])
+            hit_by_k[k] = {**h, "k": k} if h else None
+        row.update({"stop_k": k_sel, "hit": hit_by_k[k_sel], "hit_by_k": hit_by_k, "need_by_k": need_by_k,
+                    "stop_dist": None if not atr_m5 else k_sel * atr_m5,
+                    "stop_pips": None if not atr_m5 else k_sel * atr_m5 / pip,
+                    "spread_stop": None if (spread is None or not atr_m5) else spread / (k_sel * atr_m5)})
+        news = self._asset_news(key, views or [])
+        if news is not None and atr_m5:
+            typ = news.get("typical") or {}
+            st = typ.get("stop_typ") if typ.get("n_stop", 0) >= 3 else None      # com menos de 3 notícias, não sugere
+            news["stop_atr"] = st
+            news["stop_pips"] = None if st is None else st * atr_m5 / pip
+        row["news"] = news
+        if self.store is not None and atr_m5:
             # anota uma vez por candle de 5 min: entrada = preço na virada do candle (M1, mais fresco que o M5)
             edge = pd.Timestamp(now).floor("5min")
             entry = lm.price_at_or_before(m1, edge.to_pydatetime())
             if self._last_logged.get(key) != edge and entry is not None and (pd.Timestamp(now) - edge).total_seconds() < 90:
-                self.store.log_hit(key, (edge - pd.Timedelta(minutes=5)).to_pydatetime(), row["hit"], float(entry), atr_m5,
-                                   bool(row["news"] and row["news"]["block"]))
+                for k, h in hit_by_k.items():
+                    if h:
+                        self.store.log_hit(key, (edge - pd.Timedelta(minutes=5)).to_pydatetime(), k, h, float(entry), atr_m5,
+                                           bool(news and news["block"]))
                 self._last_logged[key] = edge
         lv = {l["name"]: l["price"] for l in kl["levels"]}
         row.update(study.day_strength(price, kl["day_open"], lv.get("Máx. dia"), lv.get("Mín. dia"), slow.get("typical_range")))
@@ -345,7 +439,7 @@ class Engine:
                 hmr_view.append({**p, "start_utc": w[0], "end_utc": w[1], "active": w[0] <= now < w[1]})
         hmr_view.sort(key=lambda p: p["start_utc"])
         alerts = lm.build_alerts([r for r in rows if "error" not in r], clk, self.thresholds,
-                                 account if account and "day" in account else None, hmr, now, news=views)
+                                 account if account and "day" in account else None, hmr, now, news=views, stop_k=self.stop_k)
         return jsonable({
             "generated_utc": now,
             "demo": self.src.is_demo,
@@ -361,8 +455,12 @@ class Engine:
             "alerts": alerts,
             "studies": {"correlation": self._corr, "relations": study.top_relations(self._corr),
                         "news": self.news.view() if self.news is not None else None,
+                        "surprise": surp.view(self._surprise, [k for k, _ in self.watch]),
                         "forward": self._forward, "errors": self.study_errors},
+            "stop_k": self.stop_k,
+            "can_save": self.store is not None,
             "calendar": views,
+            "actuals_form": self.actuals_form(now),
             "calendar_status": {**(self.calendar.status() if self.calendar is not None else {}), "live": live_cal},
             "thresholds": {**lm.DEFAULT_THRESHOLDS, **self.thresholds},
         })

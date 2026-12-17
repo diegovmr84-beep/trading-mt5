@@ -337,6 +337,17 @@ class PublicSource:
         res = self._yahoo(sym, {"interval": "60m", "range": "2y" if days > 365 else "1y"})
         return _yahoo_to_df(res, "1h")
 
+    def event_window(self, symbol: str, t: datetime) -> pd.DataFrame | None:
+        """~8 h de M5 até 1 h depois de `t` (só OKX: a Yahoo não guarda M5 antigo). Usado para
+        medir em M5 notícias antigas no estudo retroativo. None = este ativo não tem."""
+        prov, sym = FEEDS[symbol]
+        if prov != "okx":
+            return None
+        after = int((t + timedelta(minutes=65)).timestamp() * 1000)
+        rows = self._okx("/api/v5/market/history-candles", {"instId": sym, "bar": "5m", "limit": 100, "after": after})
+        time.sleep(0.11)  # limite público: 20 consultas / 2 s
+        return _okx_rows_to_df(rows)
+
     @staticmethod
     def _refresh(symbol: str, tf: str) -> float:
         return (YAHOO_REFRESH_S if FEEDS[symbol][0] == "yahoo" else REFRESH_S)[tf]

@@ -20,6 +20,8 @@ Endpoints:
     GET  /api/stream       Server-Sent Events, um snapshot por ciclo
     GET  /api/journal      últimos registros do diário
     POST /api/journal      registra uma entrada com o estado do mercado no momento
+    POST /api/actual       valor divulgado de uma notícia {release_id, title, actual} (vazio apaga)
+    POST /api/settings     preferências do painel {stop_k: 1|2|3}
 """
 
 from __future__ import annotations
@@ -83,7 +85,10 @@ def journal_conn(db_path: str) -> sqlite3.Connection:
     return conn
 
 
-def make_handler(state: State, db_path: str):
+def make_handler(state: State, db_path: str, ctx: dict | None = None):
+    """ctx["engine"] é preenchido depois que o motor sobe (o servidor sobe antes)."""
+    ctx = ctx if ctx is not None else {}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # silencioso: o SSE gera muita linha
             return
@@ -132,8 +137,28 @@ def make_handler(state: State, db_path: str):
             else:
                 self._send(404, b'{"error":"not found"}')
 
+        def _engine_post(self, path: str):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) or b"{}")
+                engine = ctx.get("engine")
+                if engine is None:
+                    raise ValueError("painel ainda iniciando, tente de novo em instantes")
+                if path == "/api/actual":
+                    res = engine.set_actual(str(req["release_id"]), str(req["title"]), str(req.get("actual") or "")[:40])
+                else:
+                    engine.set_stop_k(int(req["stop_k"]))
+                    res = {"stop_k": engine.stop_k}
+                self._send(200, json.dumps({"ok": True, **res}, ensure_ascii=False).encode())
+            except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
+                self._send(400, json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False).encode())
+
         def do_POST(self):
-            if self.path.split("?")[0] != "/api/journal":
+            path = self.path.split("?")[0]
+            if path in ("/api/actual", "/api/settings"):
+                self._engine_post(path)
+                return
+            if path != "/api/journal":
                 self._send(404, b'{"error":"not found"}')
                 return
             try:
@@ -205,7 +230,8 @@ def main() -> None:
     keys = [k.strip().upper() for k in args.assets.split(",") if k.strip()]
 
     state = State()
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(state, config.DB_PATH))
+    ctx: dict = {}
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(state, config.DB_PATH, ctx))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://{args.host}:{args.port}"
 
@@ -236,6 +262,7 @@ def main() -> None:
                          daemon=True, name="news-backfill").start()
 
     def report(engine: Engine) -> None:
+        ctx["engine"] = engine
         if engine.missing:
             print(f"Aviso: não encontrados nesta fonte: {', '.join(engine.missing)}")
         print("Ativos: " + ", ".join(f"{k}={s}" for k, s in engine.watch))

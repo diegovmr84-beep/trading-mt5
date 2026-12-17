@@ -10,6 +10,8 @@ Para cada notícia passada e cada ativo afetado, mede (em M5):
   ou contra (fade) esse candle, alvo = stop = metade do candle da notícia (mín. 1 ATR),
   até 55 min. Alvo e stop no mesmo candle contam como perda para os dois.
 - `retrace`: a hora terminou devolvendo metade ou mais do 1º movimento de 5 min.
+- `up_15` / `dn_15`: quanto o preço subiu / caiu além da entrada nos 15 min (em ATRs). É o
+  recuo contra uma venda / uma compra: dá o stop que aguenta a reação típica.
 
 Notícias antigas sem M5 disponível são medidas no H1 (só `range_ratio_60` e direção).
 
@@ -38,6 +40,7 @@ UTC = timezone.utc
 USD_PROBES = ("EURUSD", "USDJPY", "GBPUSD", "USDCHF", "AUDUSD", "XAUUSD")
 DETECT_RATIO = {"M5": 3.0, "H1": 1.8}
 MIN_PROBES = 3
+STOP_KS = (1, 2, 3)
 STUDY_CATEGORIES = {"fomc", "fomc_coletiva", "fomc_ata", "juros", "payroll", "cpi", "ppi", "pce", "emprego", "pib", "varejo", "ism_pmi",
                     "seguro_desemprego", "adp", "jolts", "banco_central", "petroleo",
                     "us_0830", "us_1000", "payroll_provavel"}
@@ -104,6 +107,8 @@ def measure_m5(m5: pd.DataFrame, t: datetime) -> dict | None:
     for k in (5, 15, 60):
         n = k // 5
         out[f"range_{k}"] = (max(ph[:n].max(), p0) - min(pl[:n].min(), p0)) / atr
+    out["up_15"] = max(0.0, float(ph[:3].max()) - p0) / atr
+    out["dn_15"] = max(0.0, p0 - float(pl[:3].min())) / atr
     slots = _slot_ranges(m5, t0, pd.Timedelta(minutes=60), 12)
     rng60 = float(ph.max() - pl.min())
     out["range_ratio_60"] = rng60 / float(np.median(slots)) if len(slots) >= 5 and np.median(slots) > 0 else None
@@ -205,12 +210,16 @@ def _agg(rows: list[dict]) -> dict:
         v = [r[col] for r in rows if r.get(col) is not None]
         return (float(np.mean(v)), len(v)) if v else (None, 0)
 
+    # recuo nos 15 min contra uma entrada de lado qualquer: cada evento entra com os dois lados
+    adverse = [r[c] for r in rows for c in ("up_15", "dn_15") if r.get(c) is not None]
+    stop = {"stop_typ": float(np.median(adverse)) if adverse else None, "n_stop": len(adverse) // 2,
+            "p_stop": {k: float(np.mean([a >= k for a in adverse])) for k in STOP_KS} if adverse else None}
     fr, fn = rate("follow_hit")
     dr, _ = rate("fade_hit")
     rr, rn = rate("retrace")
     return {"n": len(rows), "n_m5": sum(1 for r in rows if r.get("res") == "M5"),
             "range_ratio": med("range_ratio_60"), "move_15": med("move_15", True), "range_15": med("range_15"),
-            "range_5": med("range_5"), "follow": fr, "fade": dr, "n_trades": fn, "retrace": rr, "n_retrace": rn}
+            "range_5": med("range_5"), "follow": fr, "fade": dr, "n_trades": fn, "retrace": rr, "n_retrace": rn, **stop}
 
 
 class NewsStudy:
@@ -220,7 +229,7 @@ class NewsStudy:
         self.log = log
         self.lock = threading.Lock()
         self._mem: list[dict] = []          # sem banco (demo): só em memória
-        # (release, ativo) -> resolução já medida ("M5" é definitiva; "H1" pode melhorar para M5)
+        # (release, ativo) -> resolução já medida ("M5" é definitiva; "H1" e "M5-" podem ser refeitas no M5)
         self._done: dict = store.measured_ids() if store is not None else {}
         self._tried: dict = {}   # (release, ativo) -> início do H1 em que já tentou sem sucesso
         self._summary: dict = {}
@@ -261,6 +270,43 @@ class NewsStudy:
                 if m is None:
                     continue
                 self._save(rel, a, rel.get("origin", origin), res, m)
+                n += 1
+        return n
+
+    def upgrade_windows(self, releases: list[dict], window, now: datetime, log=print, max_calls: int = 800) -> int:
+        """Mede no M5 notícias antigas baixando só a janela de cada uma (`window(ativo, t)`).
+        Guarda a amplitude vs o normal medida no H1 quando a janela curta não dá para calculá-la."""
+        old = {(r["release_id"], r["asset"]): r for r in self.rows()}
+        no_data: dict[str, datetime] = {}       # ativo -> data a partir da qual (para trás) a fonte não tem M5
+        calls = n = 0
+        for rel in sorted(releases, key=lambda r: r["utc"], reverse=True):
+            if rel["category"] not in STUDY_CATEGORIES or rel.get("impact") != "High" or rel["utc"] + timedelta(minutes=65) > now:
+                continue
+            for a in rel["assets"]:
+                k = (rel["id"], a)
+                if a not in self.watch or self._done.get(k) == "M5" or (a in no_data and rel["utc"] <= no_data[a]):
+                    continue
+                if calls >= max_calls:
+                    return n
+                try:
+                    df = window(a, rel["utc"])
+                except Exception as exc:  # noqa: BLE001
+                    log(f"janela M5 {a} {rel['utc']:%Y-%m-%d}: {exc}")
+                    continue
+                if df is None:
+                    no_data[a] = now            # fonte não tem M5 antigo deste ativo
+                    continue
+                calls += 1
+                if df.empty:
+                    no_data[a] = rel["utc"]
+                    continue
+                m = measure_m5(df, rel["utc"])
+                if m is None:
+                    continue
+                prev = old.get(k) or {}
+                if m.get("range_ratio_60") is None and prev.get("range_ratio_60") is not None:
+                    m["range_ratio_60"] = prev["range_ratio_60"]
+                self._save(rel, a, prev.get("origin") or rel.get("origin", "agenda"), "M5", m)
                 n += 1
         return n
 
@@ -321,7 +367,7 @@ def backfill_long(news: "NewsStudy", calendar, source, keys: list[str], store=No
         news.backfill_state = "fonte sem histórico longo"
         return 0
     if store is not None:
-        last = store.meta_get("long_backfill_at")
+        last = store.meta_get("long_backfill_v2_at")
         if last and (datetime.now(UTC) - datetime.fromisoformat(last)).total_seconds() < 20 * 3600:
             news.backfill_state = "feito nas últimas 24 h"
             return 0
@@ -344,12 +390,20 @@ def backfill_long(news: "NewsStudy", calendar, source, keys: list[str], store=No
         covered = {clock.local_now("NY", r["utc"]).date() for r in calendar.releases()
                    if r["currency"] == "USD" and r["source"] == "ForexFactory"}
     idx = [df.index for df in h1.values()]
+    rels = []
     if idx:
         start = max(min(i[0] for i in idx).to_pydatetime() + timedelta(days=30), now - timedelta(days=800))
         rels = detect_us_releases(h1, "H1", start, now - timedelta(minutes=65), covered)
         n += news.measure_releases(rels, {}, h1, now, origin="detectado")
+    window = getattr(source, "event_window", None)
+    if window is not None:
+        news.backfill_state = "baixando o M5 da hora de cada notícia antiga…"
+        allrel = (calendar.releases(end=now) if calendar is not None else []) + [{**r, "origin": "detectado"} for r in rels]
+        up = news.upgrade_windows(allrel, window, now, log=log)
+        log(f"Estudo de notícias: {up} notícias antigas medidas no M5 (janela da notícia).")
+        n += up
     if store is not None:
-        store.meta_set("long_backfill_at", datetime.now(UTC).isoformat())
+        store.meta_set("long_backfill_v2_at", datetime.now(UTC).isoformat())
     news.backfill_state = f"pronto ({n} medições novas)"
     log(f"Estudo de notícias: {n} medições novas no histórico de 2 anos.")
     return n

@@ -466,7 +466,8 @@ DEFAULT_THRESHOLDS = {
 
 
 def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account: dict | None = None,
-                 hmr: list[dict] | None = None, now: datetime | None = None, news: list[dict] | None = None) -> list[dict]:
+                 hmr: list[dict] | None = None, now: datetime | None = None, news: list[dict] | None = None,
+                 stop_k: int = 1) -> list[dict]:
     """Converte o estado em frases curtas. São avisos de contexto e de
     disciplina, não sinais de compra/venda: nada aqui foi validado como edge."""
     th = {**DEFAULT_THRESHOLDS, **(th or {})}
@@ -503,12 +504,34 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
                 if top.get("retrace") is not None and top.get("n_retrace", 0) >= 3:
                     txt += f"; o 1º movimento de 5 min devolve metade ou mais em {top['retrace']*100:.0f}% das vezes"
                 txt += f" ({typ.get('events', 0)} notícias medidas)."
+                st = top.get("stop_typ")
+                if st is not None and top.get("n_stop", 0) >= 3:
+                    ps = (top.get("p_stop") or {}).get(stop_k)
+                    txt += (f" Nos 15 min, metade das vezes anda {st:.1f} ATR M5 contra qualquer lado: stop que aguenta ≥ {st:.1f} ATR"
+                            + (f"; o seu de {stop_k}× seria tocado em {ps*100:.0f}% das vezes." if ps is not None else "."))
+                else:
+                    txt += f" Stop de {stop_k}× ATR M5 costuma ser pequeno nessa hora."
             else:
-                txt += " Ainda sem reação medida para esse tipo de notícia."
-            txt += " Stop de 1 ATR M5 costuma ser pequeno nessa hora."
+                txt += f" Ainda sem reação medida para esse tipo de notícia. Stop de {stop_k}× ATR M5 costuma ser pequeno nessa hora."
+            for it in v.get("items", []):
+                if it.get("if_above") or it.get("if_below"):
+                    txt += f" Antes, com {it['title_pt']} acima da projeção: {it.get('if_above') or 'sem caso'}; abaixo: {it.get('if_below') or 'sem caso'}."
+                    break
             add("serious" if m <= 15 else "warning", None, txt, "news")
-        elif -15 <= m < 0:
-            add("warning", None, f"{v['label']} saiu há {-m} min: janela pós-notícia, spread e volatilidade acima do normal.", "news")
+        elif -60 <= m < 0:
+            done = [i for i in v.get("items", []) if i.get("actual") and i.get("sign") is not None]
+            if done:
+                i = done[0]
+                proj = i.get("basis") == "projeção"
+                rel = {1: "acima d", 0: "em linha com ", -1: "abaixo d"}[i["sign"]]
+                ref = "a projeção" if proj else "o anterior"      # "acima d" + "a projeção" = "acima da projeção"
+                txt = (f"{v['label']}: {i['title_pt']} saiu {i['actual']}, {rel}{ref}"
+                       + (f" ({i['forecast'] if proj else i.get('previous')})" if (i.get("forecast") or i.get("previous")) else "") + ".")
+                txt += f" Nas outras vezes assim: {i['after']}." if i.get("after") else " Primeira vez com esse resultado lançado: ainda sem histórico."
+                add("warning", None, txt, "news")
+            elif m >= -15:
+                add("warning", None, f"{v['label']} saiu há {-m} min: janela pós-notícia, spread e volatilidade acima do normal. "
+                    "Lance o valor divulgado na agenda para o estudo de direção.", "news")
 
     for e in clock.get("events", []):
         if e.get("key") == "news":
@@ -559,7 +582,7 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
             lvl = r.get(side_key)
             if lvl and lvl.get("dist_atr") is not None and lvl["dist_atr"] <= th["level_near_atr"]:
                 add("info", s, f"{lvl['name']} logo {word} ({lvl['dist_atr']:.1f} ATR M5 de distância).", "level")
-        sa = r.get("spread_atr")
+        sa = r.get("spread_stop", r.get("spread_atr"))
         if sa is not None and sa >= th["spread_atr_high"]:
             costly.append((r.get("key") or s, s, sa))
         imb, n = r.get("flow_imbalance"), r.get("flow_n") or 0
@@ -575,7 +598,7 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
                 "positive" if bb > bs else "negative")
         hit = r.get("hit") or {}
         if hit.get("verdict") == "favorável":
-            add("serious", s, f"histórico favorece {hit['side'].upper()}: {hit['p']*100:.0f}% de acerto 1:1 em situação igual "
+            add("serious", s, f"histórico favorece {hit['side'].upper()}: {hit['p']*100:.0f}% de acerto 1:1 (stop {hit.get('k', 1)}× ATR) em situação igual "
                 f"({hit['condition']}; precisa {hit['need']*100:.0f}%, amostra ≈{hit['n_eff']:.0f}). Pode ser só a tendência do mês.",
                 "study", "positive")
         mx = r.get("move_x")
@@ -592,11 +615,11 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
             add("info", s, f"open interest {oi:+.1f}% em 15 min ({'posições abrindo' if oi > 0 else 'posições fechando/liquidando'}).", "derivatives")
     if len(costly) == 1:
         k, sym, sa = costly[0]
-        add("serious", sym, f"spread = {sa*100:.0f}% do ATR M5: custo alto para scalping agora.", "cost", "negative")
+        add("serious", sym, f"spread = {sa*100:.0f}% do stop ({stop_k}× ATR M5): custo alto para scalping agora.", "cost", "negative")
     elif costly:
         costly.sort(key=lambda x: -x[2])
         lst = ", ".join(f"{k} {sa*100:.0f}%" for k, _, sa in costly)
-        add("serious", None, f"Custo alto agora (spread ≥ {th['spread_atr_high']*100:.0f}% do ATR M5) em {len(costly)} ativos: {lst}.",
+        add("serious", None, f"Custo alto agora (spread ≥ {th['spread_atr_high']*100:.0f}% do stop de {stop_k}× ATR M5) em {len(costly)} ativos: {lst}.",
             "cost", "negative")
     order = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
     alerts.sort(key=lambda a: order[a["level"]])

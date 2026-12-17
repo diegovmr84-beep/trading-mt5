@@ -35,7 +35,11 @@ import pandas as pd
 from src import live_clock as clock
 
 BUCKETS = [(0, 7, "Ásia"), (7, 12, "Europa"), (12, 16, "Europa+NY"), (16, 21, "NY"), (21, 24, "fim de NY")]
-HORIZON_BARS = 12          # até 1 hora em M5
+HORIZON_BARS = 12          # até 1 hora em M5 (stop de 1 ATR)
+# Stop (= alvo) de k ATRs do M5. Um movimento k vezes maior leva bem mais que k vezes o
+# tempo (o preço anda ~ raiz do tempo), então o prazo cresce mais que k.
+STOP_KS = (1, 2, 3)
+HORIZONS = {1: 12, 2: 36, 3: 72}   # 1 h, 3 h, 6 h em M5
 MOM_BARS = 3               # momento = variação dos últimos 15 min
 Z90 = 1.645
 # O veredito usa 95% (e não 90%) e exige um mínimo de casos independentes: são
@@ -73,9 +77,10 @@ def _atr_series(df: pd.DataFrame, n: int = 14) -> pd.Series:
     return tr.rolling(n).mean()
 
 
-def build_base(m5: pd.DataFrame, anchor, horizon: int = HORIZON_BARS) -> pd.DataFrame:
+def build_base(m5: pd.DataFrame, anchor, horizon: int | None = None, k: float = 1.0) -> pd.DataFrame:
     """Uma linha por candle M5 fechado: situação (side, mom, bucket) e o
-    resultado da compra e da venda 1:1 a partir do fechamento."""
+    resultado da compra e da venda 1:1 (alvo = stop = k ATRs do M5) a partir do fechamento."""
+    horizon = horizon or HORIZONS.get(int(k), HORIZON_BARS)
     cols = ["side", "mom", "bucket", "long", "short", "bars_long", "bars_short"]
     if m5 is None or len(m5) < 60:
         return pd.DataFrame(columns=cols)
@@ -90,7 +95,7 @@ def build_base(m5: pd.DataFrame, anchor, horizon: int = HORIZON_BARS) -> pd.Data
     cum_v = w.groupby(g).cumsum().replace(0, np.nan)
     vw = cum_pv / cum_v
     c, hi, lo = df["close"].to_numpy(), df["high"].to_numpy(), df["low"].to_numpy()
-    a = _atr_series(df).to_numpy()
+    a = _atr_series(df).to_numpy() * k
     t = df.index.as_unit("s").astype("int64").to_numpy()
     n = len(df)
     res_l = np.full(n, np.nan)
@@ -99,26 +104,26 @@ def build_base(m5: pd.DataFrame, anchor, horizon: int = HORIZON_BARS) -> pd.Data
     bars_s = np.full(n, np.nan)
     open_l = ~np.isnan(a)
     open_s = open_l.copy()
-    for k in range(1, horizon + 1):
-        if k >= n:
+    for j in range(1, horizon + 1):
+        if j >= n:
             break
-        hk = np.concatenate([hi[k:], np.full(k, np.nan)])
-        lk = np.concatenate([lo[k:], np.full(k, np.nan)])
-        tk = np.concatenate([t[k:], np.full(k, -1)])
-        gap_ok = (tk - t) <= k * 300 + 1800  # sem fim de semana/feriado no meio
+        hk = np.concatenate([hi[j:], np.full(j, np.nan)])
+        lk = np.concatenate([lo[j:], np.full(j, np.nan)])
+        tk = np.concatenate([t[j:], np.full(j, -1)])
+        gap_ok = (tk - t) <= j * 300 + 1800  # sem fim de semana/feriado no meio
         valid = ~np.isnan(hk) & gap_ok
         up = valid & (hk >= c + a)
         dn = valid & (lk <= c - a)
         # compra: stop (dn) tem prioridade no mesmo candle
         lose = open_l & dn
         win = open_l & up & ~dn
-        res_l[lose], bars_l[lose] = 0, k
-        res_l[win], bars_l[win] = 1, k
+        res_l[lose], bars_l[lose] = 0, j
+        res_l[win], bars_l[win] = 1, j
         open_l &= ~(lose | win)
         lose_s = open_s & up
         win_s = open_s & dn & ~up
-        res_s[lose_s], bars_s[lose_s] = 0, k
-        res_s[win_s], bars_s[win_s] = 1, k
+        res_s[lose_s], bars_s[lose_s] = 0, j
+        res_s[win_s], bars_s[win_s] = 1, j
         open_s &= ~(lose_s | win_s)
         open_l &= valid  # sem dado ou fim de semana no meio: fica sem resultado
         open_s &= valid

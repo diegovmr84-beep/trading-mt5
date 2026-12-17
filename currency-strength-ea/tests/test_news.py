@@ -124,11 +124,11 @@ def test_validacao_ao_vivo_confere_o_resultado(tmp_path):
     m5 = pd.DataFrame({"open": c, "high": c + 0.1, "low": c - 0.1, "close": c})
     hit = {"side": "compra", "p": 0.6, "lo": 0.55, "need": 0.52, "n_eff": 50, "verdict": "favorável", "condition": "x"}
     ts = idx[4].to_pydatetime()
-    store.log_hit("XAUUSD", ts, hit, 100.0, 1.0, False)
-    store.log_hit("XAUUSD", ts, hit, 100.0, 1.0, False)               # mesmo candle: não duplica
+    store.log_hit("XAUUSD", ts, 1, hit, 100.0, 1.0, False)
+    store.log_hit("XAUUSD", ts, 1, hit, 100.0, 1.0, False)            # mesmo candle: não duplica
     assert fc.resolve_pending(store, "XAUUSD", m5, ts + timedelta(minutes=30)) == 0   # cedo demais
     assert fc.resolve_pending(store, "XAUUSD", m5, idx[-1].to_pydatetime() + timedelta(minutes=5)) == 1
-    s = fc.summary(store.hit_rows())
+    s = fc.summary(store.hit_rows())[1]
     assert s["favorável"]["resolved"] == 1 and s["favorável"]["hit"] == 1.0
     assert fc.outcome(m5, ts, "venda", 100.0, 1.0) == 0.0
 
