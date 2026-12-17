@@ -310,6 +310,7 @@ class Engine:
         row.update({
             "price": price, "bid": bid, "ask": ask, "digits": info["digits"], "pip": pip, "unit": unit,
             "quote_age_s": age,
+            "feed_delay_s": getattr(self.src, "feed_delay", lambda _s: 0)(s),
             "change_24h": ch24,
             "change_day": lm.pct_change(price, kl["day_open"]),
             "day_start_utc": day_start, "cash_open_utc": cash_open,

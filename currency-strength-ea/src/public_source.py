@@ -68,6 +68,9 @@ SCALE_REFRESH_S = 6 * 3600
 # histórico longo (2 anos de H1) para o estudo de notícias: futuros da CME na Yahoo
 # (os perpétuos dos ETFs na OKX são de 2026). Atraso não importa para histórico.
 LONG_FEED = {"USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F"}
+# futuros pela Yahoo chegam com ~10 min de atraso (medido: CME e ICE). O painel mostra
+# "atraso" em vez de "parada" e só avisa quando passa disso.
+FEED_DELAY_S = {"US30": 600, "UKOIL": 600}
 
 # casas decimais, tamanho do contrato (1 lote) na Exness e spread TÍPICO da conta
 # Standard da Exness, em preço. Estimativas: corrija com --spreads se a sua conta
@@ -532,6 +535,9 @@ class PublicSource:
 
     def stop(self) -> None:
         self._stop.set()
+
+    def feed_delay(self, symbol: str) -> int:
+        return FEED_DELAY_S.get(symbol, 0)
 
     def tick(self, symbol: str) -> dict | None:
         t = self.last.get(symbol)

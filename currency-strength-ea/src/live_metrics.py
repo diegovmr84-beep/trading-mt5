@@ -559,7 +559,7 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
     for r in rows:
         s = r["symbol"]
         age = r.get("quote_age_s")
-        if age is not None and age >= th["stale_quote_s"]:
+        if age is not None and age - (r.get("feed_delay_s") or 0) >= th["stale_quote_s"]:
             add("serious", s, f"cotação parada há {age/60:.0f} min (mercado fechado ou sem feed).", "clock")
             continue
         rv = r.get("rvol")

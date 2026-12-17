@@ -309,3 +309,12 @@ def test_indices_horario_da_cme_e_escala_do_etf():
     df = pd.DataFrame({"open": 600.0, "high": 601.0, "low": 599.0, "close": 600.5, "tick_volume": 5.0}, index=idx)
     out = src._index_df("USTEC", df)
     assert len(out) == 2 and out["close"].iloc[0] == 600.5 * 41.0 and out["tick_volume"].iloc[0] == 5.0
+
+
+def test_futuro_atrasado_nao_vira_cotacao_parada():
+    from src import live_metrics as lm
+
+    row = {"symbol": "US30", "key": "US30", "quote_age_s": 640, "feed_delay_s": 600}
+    assert not [a for a in lm.build_alerts([row], {"events": []}) if "parada" in a["text"]]
+    row["quote_age_s"] = 900
+    assert [a for a in lm.build_alerts([row], {"events": []}) if "parada" in a["text"]]
