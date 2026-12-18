@@ -226,3 +226,17 @@ def test_noticia_antiga_ganha_m5_pela_janela_e_guarda_ratio_do_h1(tmp_path):
     assert row["res"] == "M5" and row["range_ratio_60"] == 5.5 and row["up_15"] > 5
     assert news.upgrade_windows([rel], window, datetime(2026, 12, 1, tzinfo=UTC)) == 0   # não refaz
     assert calls.count("EURUSD") == 2                     # uma consulta por rodada, não uma por notícia
+
+
+def test_alerta_guarda_hora_em_que_surgiu_e_some_quando_deixa_de_valer():
+    eng = Engine.__new__(Engine)
+    eng._alert_since = {}
+    t0 = datetime(2026, 12, 18, 14, 0, tzinfo=UTC)
+    a = lambda txt: {"level": "warning", "symbol": "XAUUSD", "kind": "volume", "text": txt, "tone": "neutral"}
+    out = eng.stamp_alerts([a("volume 2.1× o normal")], t0)
+    assert out[0]["since_utc"] == t0 and out[0]["age_min"] == 0
+    out = eng.stamp_alerts([a("volume 2.6× o normal")], t0 + timedelta(minutes=4))   # mesmo alerta, número mudou
+    assert out[0]["since_utc"] == t0 and out[0]["age_min"] == 4
+    eng.stamp_alerts([], t0 + timedelta(minutes=5))                                     # deixou de valer
+    out = eng.stamp_alerts([a("volume 2.2× o normal")], t0 + timedelta(minutes=9))
+    assert out[0]["since_utc"] == t0 + timedelta(minutes=9)                             # voltou: hora nova

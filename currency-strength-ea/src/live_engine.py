@@ -13,6 +13,7 @@ não é thread-safe.
 from __future__ import annotations
 
 import math
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -94,6 +95,7 @@ class Engine:
         self._last_logged: dict[str, pd.Timestamp] = {}
         self._forward: dict = {}
         self.study_errors: list[str] = []
+        self._alert_since: dict[str, datetime] = {}   # alerta -> quando apareceu (some quando deixa de valer)
         # stop (= alvo) em ATRs do M5 escolhido no painel: muda a coluna de acerto, custo e alertas
         k = (store.meta_get("stop_k") if store is not None else None) or "1"
         self.stop_k = int(k) if k in ("1", "2", "3") else 1
@@ -383,6 +385,22 @@ class Engine:
                 row.update({"rvol": c["rvol"], "rvol_kind": "real", "vol_15m_usd": c["vol_15m_usd"]})
         return row
 
+    def stamp_alerts(self, alerts: list[dict], now: datetime) -> list[dict]:
+        """Marca quando cada alerta apareceu. Os alertas são refeitos a cada atualização: só
+        aparece o que vale agora. O mesmo alerta (mesmo tipo e ativo, mesmo texto a menos dos
+        números, que mudam a cada segundo) mantém a hora em que surgiu."""
+        seen = {}
+        for a in alerts:
+            key = f"{a['kind']}|{a.get('symbol')}|" + re.sub(r"[\d.,:+−-]+", "#", a["text"])
+            since = self._alert_since.get(key, now)
+            seen[key] = since
+            a["since_utc"] = since
+            a["age_min"] = (now - since).total_seconds() / 60
+        self._alert_since = seen
+        order = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
+        alerts.sort(key=lambda a: (order.get(a["level"], 9), a["age_min"]))
+        return alerts
+
     # -- conta -------------------------------------------------------------------------
     def _account(self, now: datetime) -> dict | None:
         try:
@@ -441,6 +459,7 @@ class Engine:
         hmr_view.sort(key=lambda p: p["start_utc"])
         alerts = lm.build_alerts([r for r in rows if "error" not in r], clk, self.thresholds,
                                  account if account and "day" in account else None, hmr, now, news=views, stop_k=self.stop_k)
+        alerts = self.stamp_alerts(alerts, now)
         return jsonable({
             "generated_utc": now,
             "demo": self.src.is_demo,

@@ -56,7 +56,7 @@ def summary(rows: list[dict]) -> dict:
 def _summary(rows: list[dict]) -> dict:
     """Por veredito: quantos, quantos com resultado, acerto real vs o que o histórico dizia."""
     out = {}
-    for verdict in ("favorável", "inconclusivo", "desfavorável"):
+    for verdict in ("favorável", "inconclusivo", "pouca amostra", "desfavorável"):
         rs = [r for r in rows if r["verdict"] == verdict and not r.get("near_news")]
         done = [r for r in rs if r["outcome"] is not None]
         out[verdict] = {

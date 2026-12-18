@@ -92,3 +92,37 @@ def test_engine_entrega_acerto_forca_e_estudos():
         assert r["hit"]["verdict"] in ("favorável", "desfavorável", "inconclusivo")
     assert set(snap["studies"]["correlation"]["keys"]) <= {"XAUUSD", "EURUSD", "BTCUSD"}
     assert isinstance(snap["studies"]["relations"], list)
+
+
+def test_numero_e_cor_nunca_se_contradizem():
+    import numpy as np
+    import pandas as pd
+    from src import live_study as st
+
+    rs = np.random.default_rng(11)
+    for trial in range(40):
+        n = int(rs.integers(20, 3000))
+        p_true = rs.uniform(0.35, 0.75)
+        base = pd.DataFrame({
+            "side": 1, "mom": 1, "bucket": rs.integers(0, 5, n),
+            "long": (rs.random(n) < p_true).astype(float), "short": (rs.random(n) < 1 - p_true).astype(float),
+            "bars_long": rs.integers(1, 12, n).astype(float), "bars_short": rs.integers(1, 12, n).astype(float),
+        }, index=pd.date_range("2026-11-01", periods=n, freq="5min", tz="UTC"))
+        need = rs.uniform(0.5, 0.8)
+        h = st.hit_rate(base, 1, 1, 2, need)
+        if h["verdict"] == "favorável":
+            assert h["p"] > need and h["lo"] > need
+        if h["verdict"] == "desfavorável":
+            assert h["p"] < need and h["hi"] < need
+        if h["n_eff"] < st.MIN_NEFF_VERDICT:
+            assert h["verdict"] == "pouca amostra"
+
+
+def test_poucos_casos_ficam_perto_de_50():
+    import pandas as pd
+    from src import live_study as st
+
+    base = pd.DataFrame({"side": 1, "mom": 1, "bucket": 0, "long": [1.0, 1.0, 1.0, 0.0], "short": [0.0, 0.0, 0.0, 1.0],
+                         "bars_long": 1.0, "bars_short": 1.0}, index=pd.date_range("2026-11-01", periods=4, freq="5min", tz="UTC"))
+    h = st.hit_rate(base, 1, 1, 0, 0.55)
+    assert h["p_raw"] == 0.75 and 0.5 < h["p"] < 0.56 and h["verdict"] == "pouca amostra"

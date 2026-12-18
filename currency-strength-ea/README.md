@@ -214,7 +214,7 @@ e valor do pip para US$ com o preço atual. Assume conta em USD.
 | Fluxo 5 min | **REAL** em BTC, ETH, ouro, prata e WTI (negócios dos perpétuos da OKX); **PROXY** nos CFDs da Exness/MT5 (ticks de cotação subindo vs caindo); vazio nas moedas da fonte pública | ticks |
 | ATR M5 · spread | ATR do M5 (stop/alvo padrão) e o spread em pips ou pontos e em % do ATR (`≈` = estimado) | tick + M5 |
 | Seletor de stop (1×, 2×, 3× ATR) | no topo da tabela. Muda o tamanho do stop (= alvo) do trade 1:1 em todo o painel: coluna de stop e peso do spread, acerto histórico, acerto mínimo, alertas de custo e o stop padrão da calculadora. Prazo do trade: 1 h, 3 h e 6 h. A escolha fica salva | `src/live_study.py` |
-| Acerto hist. 1:1 | quantas vezes um trade 1:1 (alvo = stop = 1, 2 ou 3 ATR M5, conforme o seletor) deu certo quando o ativo esteve na mesma situação de agora: lado do VWAP, sentido dos últimos 15 min e período do dia, nos últimos ~30 dias. Mostra o melhor lado e o acerto mínimo para empatar com o spread. Verde = acima do mínimo com folga estatística (intervalo de 95%, pelo menos 40 casos independentes); vermelho = abaixo; amarelo = sem diferença clara | M5, `src/live_study.py` |
+| Acerto hist. 1:1 | quantas vezes um trade 1:1 (alvo = stop = 1, 2 ou 3 ATR M5, conforme o seletor) deu certo quando o ativo esteve na mesma situação de agora: lado do VWAP, sentido dos últimos 15 min e período do dia, nos últimos ~30 dias. O número é a taxa **ajustada pelo tamanho da amostra** (puxada para a média quando há poucos casos: 3 em 4 não é 75%); embaixo, o acerto necessário para pagar o spread. Verde = acima do necessário com folga estatística (intervalo de 95% inteiro acima); amarelo `±X` = pode ser acaso; cinza = menos de 40 casos independentes; vermelho **✕ evitar** = nem o melhor lado paga o custo. Número e cor nunca se contradizem (teste automático) | M5, `src/live_study.py` |
 | Estudos | força do dia (movimento desde a abertura ÷ amplitude típica de 20 dias, e quanto da amplitude já foi usada); mapa de correlação de retornos de 15 min em 10 dias; pares correlacionados; leitura resumida | M5 / H1 |
 | Minha conta hoje | resultado fechado e flutuante, acerto, payoff, sequência de perdas, drawdown, uso do limite diário | MT5 ou Exness |
 | Agenda econômica | notícias de alto e médio impacto da semana (ForexFactory) e reuniões do FOMC (site do Fed), em português, com projeção e valor anterior, os ativos afetados e a reação típica medida; na tabela, o ativo mostra "▲ CPI em 12 min" e a coluna de acerto vira "notícia" de 30 min antes até 15 min depois | `src/econ_calendar.py` |
@@ -223,6 +223,10 @@ e valor do pip para US$ com o preço atual. Assume conta em USD.
 | Validação ao vivo | a cada candle de 5 min anota o veredito da coluna de acerto (para os três tamanhos de stop) e confere depois do prazo se o trade 1:1 deu certo: mostra o acerto real de "favorável", "inconclusivo" e "desfavorável" | `src/forward_check.py` |
 | Alertas | cor pelo sentido: verde = alta ou a favor, vermelho = baixa ou risco, amarelo = atenção; limite diário, HMR (Exness), janelas de notícia, volume, exaustão, virada de polaridade, nível próximo, custo, fluxo, derivativos cripto, acerto histórico favorável, dia muito esticado | `src/live_metrics.py` |
 | Detalhe do ativo | sparkline com níveis, CVD de BTC/ETH, perfil horário, derivativos, calculadora de lote em pontos, diário | — |
+
+**Alertas.** São refeitos a cada atualização: só aparece o que vale agora. Cada um mostra desde
+quando vale ("novo" nos 2 primeiros minutos). Se o painel parar de atualizar por mais de 15 s, os
+alertas ficam apagados com o aviso "podem não valer mais".
 
 **Estudos que acumulam.** Tudo fica no banco local (`data/currency_strength.db`, fora do git e
 preservado pelo `mac/atualizar.sh`): cada semana de agenda lida, cada notícia medida (uma vez só) e

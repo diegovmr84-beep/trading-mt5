@@ -15,7 +15,9 @@
    são independentes, então o tamanho efetivo da amostra é dividido pela
    duração média do trade, e o intervalo de confiança (90%, Wilson) usa esse
    tamanho efetivo. Só é "favorável" quando até o limite INFERIOR do intervalo
-   supera o acerto necessário para pagar o spread.
+   supera o acerto necessário para pagar o spread. O número mostrado é uma
+   estimativa ajustada pelo tamanho da amostra (ver `PRIOR_WEIGHT`), não a taxa
+   bruta: assim número e cor contam a mesma história.
 
 2. Força do dia: quanto o ativo andou desde a abertura do dia e quanto da sua
    amplitude diária típica (mediana dos últimos 20 dias) já usou.
@@ -145,6 +147,12 @@ def wilson(p: float, n: float, z: float = Z90) -> tuple[float, float]:
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
+# Encolhimento ("shrinkage"): com poucos casos, a taxa bruta exagera (3 acertos em 4 = 75%).
+# A estimativa mostrada puxa a taxa da situação no período do dia para a taxa da mesma situação
+# em qualquer horário, e esta para 50%, com o peso de PRIOR_WEIGHT casos independentes.
+PRIOR_WEIGHT = 20.0
+
+
 def _side_stats(sub: pd.DataFrame, col: str, bars: str) -> dict | None:
     r = sub[col].dropna()
     if len(r) == 0:
@@ -153,38 +161,67 @@ def _side_stats(sub: pd.DataFrame, col: str, bars: str) -> dict | None:
     mean_bars = float(sub.loc[r.index, bars].mean()) if len(r) else 1.0
     n_eff = len(r) / max(1.0, mean_bars)
     lo, hi = wilson(p, n_eff, Z_VERDICT)
-    return {"p": p, "n": int(len(r)), "n_eff": n_eff, "lo": lo, "hi": hi, "mean_minutes": mean_bars * 5}
+    return {"p_raw": p, "n": int(len(r)), "n_eff": n_eff, "lo": lo, "hi": hi, "mean_minutes": mean_bars * 5}
+
+
+def _shrink(st: dict | None, prior: float) -> float | None:
+    if not st:
+        return None
+    return (st["p_raw"] * st["n_eff"] + prior * PRIOR_WEIGHT) / (st["n_eff"] + PRIOR_WEIGHT)
+
+
+def verdict_of(p: float, lo: float, hi: float, n_eff: float, need: float | None) -> str:
+    """Cor da coluna. Verde e vermelho exigem as duas coisas: o intervalo de 95% inteiro do mesmo
+    lado do acerto necessário E a estimativa ajustada (o número que aparece) do mesmo lado."""
+    if need is None:
+        return "inconclusivo"
+    if n_eff < MIN_NEFF_VERDICT:
+        return "pouca amostra"
+    if lo > need and p > need:
+        return "favorável"
+    if hi < need and p < need:
+        return "desfavorável"
+    return "inconclusivo"
 
 
 def hit_rate(base: pd.DataFrame, side: int | None, mom: int | None, bucket: int, need: float | None,
              min_n: int = 60) -> dict | None:
-    """Acerto histórico de compra e venda 1:1 na situação atual."""
+    """Acerto histórico de compra e venda 1:1 na situação atual.
+
+    `p` = estimativa ajustada (é o número mostrado); `p_raw` = taxa bruta da amostra."""
     if base is None or base.empty or side is None or mom is None:
         return None
-    m = base[(base["side"] == side) & (base["mom"] == mom)]
-    same_time = m[m["bucket"] == bucket]
+    m_all = base[(base["side"] == side) & (base["mom"] == mom)]
+    same_time = m_all[m_all["bucket"] == bucket]
     scope = "mesmo período do dia"
-    if same_time["long"].notna().sum() >= min_n:
-        m = same_time
-    else:
-        scope = "qualquer horário (poucos casos no mesmo período)"
-    longs, shorts = _side_stats(m, "long", "bars_long"), _side_stats(m, "short", "bars_short")
+    m = same_time
+    if same_time["long"].notna().sum() < min_n:
+        m, scope = m_all, "qualquer horário (poucos casos no mesmo período)"
+    out = {}
+    for nm, col, bars in (("long", "long", "bars_long"), ("short", "short", "bars_short")):
+        st = _side_stats(m, col, bars)
+        if st is None:
+            out[nm] = None
+            continue
+        if m is same_time:
+            prior = _shrink(_side_stats(m_all, col, bars), 0.5)
+        else:
+            prior = 0.5
+        st["p"] = _shrink(st, prior)
+        out[nm] = st
+    longs, shorts = out["long"], out["short"]
     if not longs and not shorts:
         return None
     best_side, best = ("compra", longs) if (longs and (not shorts or longs["p"] >= shorts["p"])) else ("venda", shorts)
-    verdict = "inconclusivo"
-    if need is not None and best and best["n_eff"] >= MIN_NEFF_VERDICT:
-        if best["lo"] > need:
-            verdict = "favorável"
-        elif best["hi"] < need:
-            verdict = "desfavorável"
+    verdict = verdict_of(best["p"], best["lo"], best["hi"], best["n_eff"], need)
     cond = " · ".join([
         "acima do VWAP" if side > 0 else "abaixo do VWAP",
         "subindo 15 min" if mom > 0 else ("caindo 15 min" if mom < 0 else "parado 15 min"),
         BUCKETS[bucket][2],
     ])
     first, last = base.index[0], base.index[-1]
-    return {"side": best_side, "p": best["p"], "lo": best["lo"], "hi": best["hi"], "n": best["n"], "n_eff": best["n_eff"],
+    return {"side": best_side, "p": best["p"], "p_raw": best["p_raw"], "lo": best["lo"], "hi": best["hi"], "n": best["n"],
+            "n_eff": best["n_eff"], "edge": None if need is None else best["p"] - need,
             "mean_minutes": best["mean_minutes"], "need": need, "verdict": verdict, "condition": cond, "scope": scope,
             "long": longs, "short": shorts, "days": max(1, round((last - first).total_seconds() / 86400))}
 

@@ -90,6 +90,10 @@ td .sym { font-weight: 600; } td .sub { display: block; font-size: 10px; color: 
 .alert.tone-neutral { background: rgba(251,179,21,.08); border-color: rgba(251,179,21,.22); border-left-color: var(--warning); } .alert.tone-neutral .ic, .alert.tone-neutral b { color: var(--warning); }
 .alert.critical { font-weight: 600; } .alert.critical.tone-negative { background: rgba(220,60,61,.24); }
 .alert.info { opacity: .9; }
+.alert .when { display: block; font-size: 10px; color: var(--text-muted); font-family: var(--mono); margin-top: 2px; }
+.alert .when .new { color: var(--text-primary); font-weight: 700; border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; margin-right: 4px; font-family: inherit; }
+#alerts.stale .alert { opacity: .35; filter: grayscale(1); }
+.alert-stale { display: none; font-size: 12px; color: #191919; background: var(--warning); border-radius: 5px; padding: 6px 8px; margin-bottom: 6px; font-weight: 600; }
 .alert .lv { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin-left: 4px; }
 .tone-sum { display: flex; gap: 6px; margin-bottom: 8px; }
 .sel { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; font-size: 11px; }
@@ -101,6 +105,7 @@ td .sym { font-weight: 600; } td .sub { display: block; font-size: 10px; color: 
 .hit.fav { color: #3fd257; border-color: var(--good); background: rgba(10,172,35,.14); }
 .hit.desf { color: #ff7b7c; border-color: var(--critical); background: rgba(220,60,61,.12); }
 .hit.inc { color: var(--warning); border-color: rgba(251,179,21,.5); background: rgba(251,179,21,.08); }
+.hit.few { color: var(--text-secondary); border-color: var(--border); background: transparent; font-weight: 600; }
 .studies { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
 @media (max-width: 1250px) { .studies { grid-template-columns: 1fr; } }
 .studies h3 { font-size: 12px; margin: 0 0 6px; font-weight: 600; color: var(--text-primary); }
@@ -223,7 +228,7 @@ details summary { cursor: pointer; color: var(--text-secondary); }
           <th data-k="flow_imbalance" title="Saldo comprador−vendedor em 5 min. REAL = agressão de negócios (BTC/ETH via OKX). Sem etiqueta = PROXY: ticks de cotação subindo vs caindo (CFD e moedas).">Fluxo 5 min</th>
           <th data-k="move_5m_atr" title="Quanto o preço andou nos últimos 5 min, em ATRs de M5">Veloc. 5m</th>
           <th data-k="spread_atr" id="thStop" title="Em cima: o stop escolhido (1, 2 ou 3 × ATR(14) do M5), em pips nas moedas e pontos nos demais. Embaixo: spread atual (≈ = estimado, fonte pública) e quanto ele pesa nesse stop. Acima de 25% do stop o custo come boa parte de um scalp. Ordena pelo peso do spread.">Stop 1× ATR · spread</th>
-          <th data-k="hit" title="Acerto HISTÓRICO de um trade 1:1 (alvo = stop = 1, 2 ou 3 ATRs do M5, conforme o seletor; prazo de 1, 3 ou 6 horas) nas vezes em que o ativo esteve na MESMA situação de agora: mesmo lado do VWAP, mesmo sentido dos últimos 15 min e mesmo período do dia (últimos ~2 meses de M5). Mostra o lado (compra/venda) com maior taxa. Verde = taxa acima do mínimo para empatar com folga estatística; vermelho = abaixo; amarelo = sem diferença clara. É estatística do passado, não previsão."><span id="thHit">Acerto hist. 1:1</span></th>
+          <th data-k="hit" title="Acerto HISTÓRICO de um trade 1:1 (alvo = stop = 1, 2 ou 3 ATRs do M5, conforme o seletor; prazo de 1, 3 ou 6 h) nas vezes em que o ativo esteve na MESMA situação de agora: lado do VWAP, sentido dos últimos 15 min e período do dia (~30 dias de M5). O número é a taxa AJUSTADA pelo tamanho da amostra (com poucos casos fica perto de 50%). Embaixo: o acerto necessário para pagar o spread. VERDE = acima do necessário com folga estatística; AMARELO = pode ser acaso; CINZA = poucos casos; VERMELHO ✕ evitar = nenhum lado paga o custo. Estatística do passado, não previsão."><span id="thHit">Acerto hist. 1:1</span></th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -238,6 +243,8 @@ details summary { cursor: pointer; color: var(--text-secondary); }
     <section class="card" id="alertCard">
       <h2>Alertas <span class="right"><select id="alertFilters" class="sel" aria-label="Filtrar alertas por tipo"></select></span></h2>
       <div class="tone-sum" id="toneSum" title="Clique para filtrar pela cor. Verde = alta / a favor; vermelho = baixa / risco; amarelo = atenção, neutro."></div>
+      <div class="alert-stale" id="alertStale"></div>
+      <div class="tiny muted" id="alertAsOf" style="margin-bottom:4px"></div>
       <div id="alerts" aria-live="polite"></div>
     </section>
   </div></aside>
@@ -370,6 +377,11 @@ function tickClocks() {
   else if (age < 8) { dot.className = "dot ok"; txt.textContent = `atualizado há ${Math.round(age)} s`; }
   else if (age < 30) { dot.className = "dot stale"; txt.textContent = `sem atualização há ${Math.round(age)} s`; }
   else { dot.className = "dot down"; txt.textContent = `desconectado há ${Math.round(age)} s`; }
+  // alertas velhos não podem parecer valer: sem atualização há mais de 15 s, ficam apagados com aviso
+  const stale = lastAt && age >= 15, box = $("#alertStale");
+  $("#alerts").classList.toggle("stale", !!stale);
+  box.style.display = stale ? "block" : "none";
+  if (stale) box.textContent = `■ Painel sem atualização há ${age < 60 ? Math.round(age) + " s" : fmtMin(age / 60)}: estes alertas podem não valer mais.`;
 }
 setInterval(tickClocks, 1000); tickClocks();
 
@@ -454,11 +466,19 @@ function hitCell(r) {
     return `<span class="hit news" title="${esc(tt)}">! notícia</span><span class="sub">${esc(sub)}</span>`;
   }
   if (!h) return `<span class="muted tiny" title="Sem casos suficientes nesta situação, ou histórico ainda carregando">— sem base</span>`;
-  const cls = h.verdict === "favorável" ? "fav" : h.verdict === "desfavorável" ? "desf" : "inc";
-  const side = (o, nm) => o ? `${nm}: ${fmt(o.p * 100, 0)}% (faixa 95% ${fmt(o.lo * 100, 0)}–${fmt(o.hi * 100, 0)}%, ≈${fmt(o.n_eff, 0)} casos indep.)` : `${nm}: —`;
-  const others = Object.entries(r.hit_by_k || {}).filter(([kk, x]) => x && +kk !== k).map(([kk, x]) => `stop ${kk}×: ${x.side} ${fmt(x.p * 100, 0)}% (precisa ${x.need === null ? "—" : fmt(x.need * 100, 0) + "%"}, ${x.verdict})`).join("\n");
-  const t = `Stop = alvo = ${k}× ATR M5. Situação: ${h.condition} (${h.scope}).\n${side(h.long, "Compra")}\n${side(h.short, "Venda")}\nPrecisa: ${h.need === null ? "—" : fmt(h.need * 100, 0) + "%"} para empatar com o spread.\nResolve em ~${fmt(h.mean_minutes, 0)} min em média. Base: ${h.days} dias. ${h.verdict.toUpperCase()}.${others ? "\n\nOutros tamanhos de stop:\n" + others : ""}`;
-  return `<span class="hit ${cls}" title="${esc(t)}">${h.side === "compra" ? "▲ compra" : "▼ venda"} ${fmt(h.p * 100, 0)}%</span><span class="sub num">precisa ${h.need === null ? "—" : fmt(h.need * 100, 0) + "%"} · n≈${fmt(h.n_eff, 0)}</span>`;
+  const pc = (v) => fmt(v * 100, 0) + "%", need = h.need;
+  const side = (o, nm) => o ? `${nm}: ${pc(o.p)} ajustado (bruto ${pc(o.p_raw)}, faixa 95% ${pc(o.lo)}–${pc(o.hi)}, ≈${fmt(o.n_eff, 0)} casos indep.)` : `${nm}: —`;
+  const others = Object.entries(r.hit_by_k || {}).filter(([kk, x]) => x && +kk !== k).map(([kk, x]) => `stop ${kk}×: ${x.side} ${pc(x.p)} (precisa ${x.need === null ? "—" : pc(x.need)}, ${x.verdict})`).join("\n");
+  const why = { "favorável": "VERDE: até o pior caso da faixa de 95% fica acima do necessário.",
+    "desfavorável": "VERMELHO: nem o melhor lado paga o custo; até o melhor caso da faixa fica abaixo do necessário. Evite.",
+    "inconclusivo": "AMARELO: a faixa de 95% cruza o necessário; pode ser acaso, mesmo que o número esteja acima.",
+    "pouca amostra": "CINZA: menos de 40 casos independentes; o número ainda não diz nada." }[h.verdict] || "";
+  const t = `Stop = alvo = ${k}× ATR M5. Situação: ${h.condition} (${h.scope}).\n${side(h.long, "Compra")}\n${side(h.short, "Venda")}\nPrecisa: ${need === null ? "—" : pc(need)} para empatar com o spread.\n${why}\n"Ajustado" = taxa puxada para a média quando há poucos casos (3 em 4 não é 75%).\nResolve em ~${fmt(h.mean_minutes, 0)} min em média. Base: ${h.days} dias.${others ? "\n\nOutros tamanhos de stop:\n" + others : ""}`;
+  const arrow = h.side === "compra" ? "▲ compra" : "▼ venda", half = (h.hi - h.lo) / 2;
+  if (h.verdict === "desfavorável") return `<span class="hit desf" title="${esc(t)}">✕ evitar</span><span class="sub num">${h.side} ${pc(h.p)} &lt; ${pc(need)}</span>`;
+  if (h.verdict === "pouca amostra") return `<span class="hit few" title="${esc(t)}">${arrow} ${pc(h.p)}</span><span class="sub num">poucos casos n≈${fmt(h.n_eff, 0)}</span>`;
+  if (h.verdict === "favorável") return `<span class="hit fav" title="${esc(t)}">${arrow} ${pc(h.p)}</span><span class="sub num">precisa ${pc(need)} · +${fmt((h.p - need) * 100, 0)}</span>`;
+  return `<span class="hit inc" title="${esc(t)}">${arrow} ${pc(h.p)}</span><span class="sub num">precisa ${need === null ? "—" : pc(need)} · ±${fmt(half * 100, 0)}</span>`;
 }
 const COLS = [...document.querySelectorAll("#tbl th")].map((th) => th.dataset.k);
 document.querySelectorAll("#tbl th").forEach((th) => th.addEventListener("click", () => {
@@ -468,7 +488,7 @@ document.querySelectorAll("#tbl th").forEach((th) => th.addEventListener("click"
 }));
 function sortVal(r, k) {
   if (k === "key") return r.key;
-  if (k === "hit") return r.hit ? r.hit.p - (r.hit.need ?? 0.5) : -Infinity;
+  if (k === "hit") return r.hit && r.hit.verdict !== "pouca amostra" ? r.hit.p - (r.hit.need ?? 0.5) : -Infinity;
   if (k === "spread_atr") return r.spread_stop ?? r.spread_atr ?? -Infinity;
   if (k === "near_atr") { const xs = [r.level_above, r.level_below].filter((l) => l && l.dist_atr !== null).map((l) => l.dist_atr); return xs.length ? Math.min(...xs) : Infinity; }
   const v = r[k];
@@ -526,13 +546,19 @@ let toneFilter = null;
 $("#toneSum").addEventListener("click", (e) => { const b = e.target.closest("[data-tone]"); if (!b) return; toneFilter = toneFilter === b.dataset.tone ? null : b.dataset.tone; renderAlerts(); });
 renderAlertFilters();
 const TONE_IC = { positive: "▲", negative: "▼", neutral: "!" };
+function alertWhen(x) {
+  if (!x.since_utc) return "";
+  const age = x.age_min ?? 0, isNew = age < 2;
+  return `<span class="when">${isNew ? '<span class="new">novo</span>' : ""}desde ${hhmm(x.since_utc)}${age >= 1 ? ` · há ${fmtMin(age)}` : ""}</span>`;
+}
 const LEVEL_TXT = { critical: "crítico", serious: "importante", warning: "atenção", info: "info" };
 function renderAlerts() {
   const all = snap.alerts, cnt = (t) => all.filter((x) => (x.tone || "neutral") === t).length;
   const tb = (t, cls, txt) => `<button class="${cls}" data-tone="${t}" aria-pressed="${toneFilter === t}">${txt}</button>`;
   $("#toneSum").innerHTML = tb("positive", "p", `▲ ${cnt("positive")} a favor`) + tb("negative", "n", `▼ ${cnt("negative")} risco`) + tb("neutral", "z", `! ${cnt("neutral")} atenção`);
   const a = all.filter((x) => (alertFilter === "all" || x.kind === alertFilter) && (!toneFilter || (x.tone || "neutral") === toneFilter));
-  $("#alerts").innerHTML = a.length ? a.map((x) => { const tone = x.tone || "neutral"; return `<div class="alert ${x.level} tone-${tone}"><span class="ic" aria-label="${tone}">${x.level === "critical" ? "■" : TONE_IC[tone]}</span><span>${x.symbol ? `<b>${esc(snap.rows.find((r) => r.symbol === x.symbol)?.key || x.symbol)}</b> ` : ""}${esc(x.text)}<span class="lv">${LEVEL_TXT[x.level] || ""}</span></span></div>`; }).join("") : `<div class="muted">Nada fora do normal agora.</div>`;
+  $("#alerts").innerHTML = a.length ? a.map((x) => { const tone = x.tone || "neutral"; return `<div class="alert ${x.level} tone-${tone}"><span class="ic" aria-label="${tone}">${x.level === "critical" ? "■" : TONE_IC[tone]}</span><span>${x.symbol ? `<b>${esc(snap.rows.find((r) => r.symbol === x.symbol)?.key || x.symbol)}</b> ` : ""}${esc(x.text)}<span class="lv">${LEVEL_TXT[x.level] || ""}</span>${alertWhen(x)}</span></div>`; }).join("") : `<div class="muted">Nada fora do normal agora.</div>`;
+  $("#alertAsOf").textContent = `só o que vale agora · conferido ${new Date(snap.generated_utc).toLocaleTimeString("pt-BR")}`;
 }
 
 // ---------- agenda e reação ----------
@@ -606,7 +632,7 @@ function renderForward() {
   const k = snap.stop_k || 1, f = (snap.studies?.forward || {})[String(k)];
   if (!f || !f["favorável"]) { $("#forward").innerHTML = '<div class="muted tiny">Começa a contar com o painel aberto (não grava no modo demo).</div>'; return; }
   const row = (k, lab) => { const x = f[k]; return `<tr><td>${lab}</td><td>${x.logged}</td><td>${x.resolved}</td><td class="${x.hit === null ? "" : (x.need !== null && x.hit > x.need ? "lvl-good" : "lvl-critical")}">${x.hit === null ? "—" : fmt(x.hit * 100, 0) + "%"}</td><td>${x.predicted === null ? "—" : fmt(x.predicted * 100, 0) + "%"}</td><td>${x.need === null ? "—" : fmt(x.need * 100, 0) + "%"}</td></tr>`; };
-  $("#forward").innerHTML = `<table class="fw"><thead><tr><th>Veredito</th><th>anotados</th><th>conferidos</th><th>acerto real</th><th>histórico dizia</th><th>precisa</th></tr></thead><tbody>${row("favorável", '<span class="lvl-good">favorável</span>')}${row("inconclusivo", '<span class="lvl-warning">inconclusivo</span>')}${row("desfavorável", '<span class="lvl-critical">desfavorável</span>')}</tbody></table><div class="tiny muted" style="margin-top:4px">Stop de ${k}× ATR (os três tamanhos são anotados sempre; troque no seletor). Um registro por ativo a cada candle de 5 min (casos vizinhos se sobrepõem). Perto de notícia fica à parte: ${f.perto_de_noticia.resolved} conferidos${f.perto_de_noticia.hit !== null ? `, ${fmt(f.perto_de_noticia.hit * 100, 0)}% de acerto` : ""}. Leve a sério só depois de semanas.</div>`;
+  $("#forward").innerHTML = `<table class="fw"><thead><tr><th>Veredito</th><th>anotados</th><th>conferidos</th><th>acerto real</th><th>histórico dizia</th><th>precisa</th></tr></thead><tbody>${row("favorável", '<span class="lvl-good">favorável</span>')}${row("inconclusivo", '<span class="lvl-warning">inconclusivo</span>')}${f["pouca amostra"] ? row("pouca amostra", '<span class="muted">poucos casos</span>') : ""}${row("desfavorável", '<span class="lvl-critical">desfavorável</span>')}</tbody></table><div class="tiny muted" style="margin-top:4px">Stop de ${k}× ATR (os três tamanhos são anotados sempre; troque no seletor). Um registro por ativo a cada candle de 5 min (casos vizinhos se sobrepõem). Perto de notícia fica à parte: ${f.perto_de_noticia.resolved} conferidos${f.perto_de_noticia.hit !== null ? `, ${fmt(f.perto_de_noticia.hit * 100, 0)}% de acerto` : ""}. Leve a sério só depois de semanas.</div>`;
 }
 
 // ---------- estudos ----------
