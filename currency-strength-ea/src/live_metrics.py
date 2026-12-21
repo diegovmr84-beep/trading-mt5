@@ -613,7 +613,7 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
         sa = None if r.get("key") == "DXY" else r.get("spread_stop", r.get("spread_atr"))   # DXY: referência, não negociado
         if sa is not None and sa >= th["spread_atr_high"]:
             costly.append((r.get("key") or s, s, sa))
-        if b.get("strong") and r.get("key") != "DXY":
+        if b.get("strong") and r.get("key") != "DXY" and (r.get("feed_delay_s") or 0) < 300:   # atrasado: só contexto
             d = b["dir"]
             nomes = {"change_day": "dia de tendência", "exhaustion_pct": "exaustão", "vwap_flip_min": "VWAP", "rvol": "volume",
                      "flow_imbalance": "fluxo", "move_5m_atr": "pico de 5 min", "hit": "acerto histórico"}

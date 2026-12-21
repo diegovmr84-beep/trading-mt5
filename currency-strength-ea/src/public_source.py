@@ -53,7 +53,7 @@ FEEDS: dict[str, tuple[str, str]] = {
     "USDCAD": ("yahoo", "CAD=X"),
     "USDCHF": ("yahoo", "CHF=X"),
     "USDSEK": ("yahoo", "SEK=X"),
-    "UKOIL": ("yahoo", "BZ=F"),
+    "UKOIL": ("okx", "BZ-USDT-SWAP"),  # Brent: perpétuo da OKX, tempo real (o BZ=F da Yahoo atrasa ~10 min)
     # índices: Nasdaq 100 e S&P 500 pelos perpétuos dos ETFs QQQ e SPY na OKX (tempo real,
     # negócios reais), na escala do índice; Dow pelo futuro mini da CME na Yahoo
     "USTEC": ("okx", "QQQ-USDT-SWAP"),
@@ -82,10 +82,10 @@ SCALE_REF = {"USTEC": ("^NDX", "QQQ", 41.07), "US500": ("^GSPC", "SPY", 10.01), 
 SCALE_REFRESH_S = 6 * 3600
 # histórico longo (2 anos de H1) para o estudo de notícias: futuros da CME na Yahoo
 # (os perpétuos dos ETFs na OKX são de 2026). Atraso não importa para histórico.
-LONG_FEED = {"USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F", "DXY": "DX-Y.NYB"}
+LONG_FEED = {"UKOIL": "BZ=F", "USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F", "DXY": "DX-Y.NYB"}
 # futuros pela Yahoo chegam com ~10 min de atraso (medido: CME e ICE). O painel mostra
 # "atraso" em vez de "parada" e só avisa quando passa disso.
-FEED_DELAY_S = {"US30": 600, "UKOIL": 600, "JP225": 600, "HK50": 900, "CHINA50": 900}
+FEED_DELAY_S = {"US30": 600, "JP225": 600, "HK50": 900, "CHINA50": 900}
 
 # casas decimais, tamanho do contrato (1 lote) na Exness e spread TÍPICO da conta
 # Standard da Exness, em preço. Estimativas: corrija com --spreads se a sua conta

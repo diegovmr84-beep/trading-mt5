@@ -284,3 +284,21 @@ def test_indice_fechado_nao_alerta_e_nao_opera():
     row = {"symbol": "HK50", "key": "HK50", "asset_class": "índice", "quote_age_s": 30000, "market_closed": True, "spread_stop": 0.4}
     assert not [a for a in lm.build_alerts([row], CLK) if "parada" in a["text"]]
     assert cb.row_bias(row, _cal(0.03))["nogo"] == "mercado fechado"
+
+
+def test_ativo_atrasado_vira_nao_operar_e_nao_alerta():
+    from src import column_bias as cb
+    from src.live_metrics import build_alerts
+    row = {"symbol": "US30", "key": "US30", "asset_class": "índice", "quote_age_s": 620, "feed_delay_s": 600,
+           "spread_stop": 0.05, "change_day": 1.5, "vwap_side": 1, "vwap_flip_min": 90}
+    b = cb.row_bias(row, None, None)
+    assert b["nogo"] and "atrasada" in b["nogo"]
+    row["bias"] = dict(b, strong=True, dir=1, cols={}, n_for=3, n_against=0)
+    alerts = build_alerts([row], clock={})
+    assert not [a for a in alerts if a.get("kind") == "bias"]
+
+
+def test_brent_em_tempo_real_pela_okx():
+    from src import public_source as ps
+    assert ps.FEEDS["UKOIL"] == ("okx", "BZ-USDT-SWAP") and "UKOIL" not in ps.FEED_DELAY_S
+    assert ps.LONG_FEED["UKOIL"] == "BZ=F"

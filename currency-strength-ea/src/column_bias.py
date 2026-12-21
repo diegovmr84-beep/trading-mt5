@@ -296,6 +296,8 @@ def row_bias(row: dict, cal: dict | None, dxy_ctx: dict | None = None) -> dict:
     nogo = None
     if row.get("market_closed"):
         nogo = "mercado fechado"
+    elif (row.get("feed_delay_s") or 0) >= 300:
+        nogo = f"cotação atrasada ~{round(row['feed_delay_s'] / 60)} min"
     elif row.get("news") and row["news"].get("block"):
         nogo = "notícia forte"
     elif sa is not None and sa >= COST_BAD:

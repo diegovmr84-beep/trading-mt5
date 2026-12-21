@@ -249,7 +249,11 @@ por dia, com spread de 70 pontos). Não há futuro gratuito da China: HK50 = ín
 e CHINA50 = ETF do FTSE China A50 em Hong Kong (2823.HK) na escala do índice (o índice XIN9 da Yahoo
 não tem candles intradiários). Os dois só cotam no pregão de Hong Kong, com atraso; fora dele a
 linha mostra "fechado · abre em X" e não dá viés. O futuro e o CFD da corretora seguem à noite: para
-eles, use o MT5. O valor do ponto do JP225 é convertido de iene pelo USDJPY ao vivo e o do HK50 de
+eles, use o MT5. Como as decisões são rápidas, **todo ativo com atraso de 5 min ou mais fica como "não
+operar"** (roxo listrado), não dispara alerta de viés nem de virada: US30, JP225, HK50 e CHINA50
+servem só de contexto na fonte pública. O Brent (UKOIL) passou a vir do perpétuo BZ da OKX, em tempo
+real e com fluxo de negócios. Os pares de moedas vêm da Yahoo sem atraso, mas a cotação só muda a
+cada ~30–60 s. O valor do ponto do JP225 é convertido de iene pelo USDJPY ao vivo e o do HK50 de
 dólar de HK; os spreads (7, 6 e 6 pontos) são estimativas, corrija com `--spreads`.
 
 **O que o histórico mostrou sobre as colunas** (30 dias, 10 ativos, trade 1:1): nenhuma coluna

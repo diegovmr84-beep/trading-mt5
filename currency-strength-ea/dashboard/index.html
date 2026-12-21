@@ -11,7 +11,7 @@
   --text-primary: #efefef; --text-secondary: #9c9c9c; --text-muted: #6f6f6f;
   --up: #338ced; --down: #eb6263; --neutral: #383838;
   --seq: #338ced; --seq-weak: #1757ac;
-  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --focus: #9887ef;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --focus: #9887ef; --nogo: #b86bff;
   --mono: ui-monospace, "Cascadia Mono", "Consolas", "SFMono-Regular", Menlo, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -107,7 +107,7 @@ td .sym { font-weight: 600; } td .sub { display: block; font-size: 10px; color: 
 .tone-sum .p { color: #3fd257; border: 1px solid rgba(10,172,35,.4); } .tone-sum .n { color: #ff7b7c; border: 1px solid rgba(220,60,61,.4); } .tone-sum .z { color: var(--warning); border: 1px solid rgba(251,179,21,.35); }
 .hit { display: inline-block; padding: 2px 7px; border-radius: 5px; font-weight: 700; font-family: var(--mono); font-size: 12px; border: 1px solid; }
 .hit.fav { color: #3fd257; border-color: var(--good); background: rgba(10,172,35,.14); }
-.hit.desf { color: #ff7b7c; border-color: var(--critical); background: rgba(220,60,61,.12); }
+.hit.desf { color: #d3a6ff; border-color: var(--nogo); background: rgba(184,107,255,.12); }
 .hit.inc { color: var(--warning); border-color: rgba(251,179,21,.5); background: rgba(251,179,21,.08); }
 .hit.few { color: var(--text-secondary); border-color: var(--border); background: transparent; font-weight: 600; }
 .studies { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
@@ -187,14 +187,14 @@ details summary { cursor: pointer; color: var(--text-secondary); }
 td.b-buy { box-shadow: inset 0 -3px 0 var(--up); background: rgba(51,140,237,.09); }
 td.b-sell { box-shadow: inset 0 -3px 0 var(--down); background: rgba(235,98,99,.09); }
 td.b-warn { box-shadow: inset 0 -3px 0 var(--warning); background: rgba(251,179,21,.06); }
-td.b-bad { box-shadow: inset 0 -3px 0 var(--critical); background: rgba(220,60,61,.10); }
+td.b-bad { box-shadow: inset 0 -3px 0 var(--nogo); background: repeating-linear-gradient(135deg, rgba(184,107,255,.13) 0 6px, rgba(184,107,255,.04) 6px 12px); }
 td.b-ok { box-shadow: inset 0 -3px 0 rgba(10,172,35,.6); }
 td.b-w1 { background-blend-mode: normal; } td.b-buy.b-w1 { background: rgba(51,140,237,.16); } td.b-sell.b-w1 { background: rgba(235,98,99,.16); }
 .bias { display: inline-block; padding: 2px 7px; border-radius: 5px; font-weight: 700; font-size: 12px; border: 1px solid; white-space: nowrap; }
 .bias.buy { color: #fff; background: var(--up); border-color: var(--up); } .bias.sell { color: #fff; background: var(--down); border-color: var(--down); }
 .bias.lbuy { color: var(--up); border-color: rgba(51,140,237,.6); } .bias.lsell { color: var(--down); border-color: rgba(235,98,99,.6); }
 .bias.neu { color: var(--text-secondary); border-color: var(--border); font-weight: 600; }
-.bias.nogo { opacity: .45; } .nogo-txt { color: var(--warning); }
+.bias.nogo { opacity: .45; } .nogo-txt { color: #d3a6ff; }
 .legend { font-size: 11px; color: var(--text-secondary); display: flex; gap: 12px; flex-wrap: wrap; margin: -2px 0 6px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
 .dxy-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr); gap: 16px; }
@@ -242,7 +242,7 @@ td.b-w1 { background-blend-mode: normal; } td.b-buy.b-w1 { background: rgba(51,1
 
   <section class="card">
     <h2>Ativos <span class="kgrp-lab" title="Tamanho do stop (= alvo) do trade 1:1, em ATRs do M5. Muda o acerto histórico, o acerto mínimo para pagar o spread, o peso do custo, os alertas e o stop padrão da calculadora. Stop maior: custo pesa menos, mas o trade demora mais (1×: até 1 h, 2×: até 3 h, 3×: até 6 h).">Stop:</span><span class="kgrp" id="kgrp"><button data-k="1">1× ATR</button><button data-k="2">2×</button><button data-k="3">3×</button></span><span class="right tiny muted">clique numa linha para detalhar · clique no cabeçalho para ordenar</span></h2>
-    <div class="legend" title="O sentido e o peso de cada cor vêm do histórico do próprio ativo (~30 dias de M5, recalibrado a cada 15 min): se seguir aquele sinal acertou mais de 50% num trade 1:1, a cor segue o sinal; se o preço costumava voltar, a cor vai contra; perto de 50%, fica sem cor."><span><i style="background:var(--up)"></i>ajuda a COMPRA</span><span><i style="background:var(--down)"></i>ajuda a VENDA</span><span><i style="background:var(--warning)"></i>cuidado (nível no caminho, esticado, custo)</span><span><i style="background:var(--critical)"></i>não operar</span><span><i style="background:var(--border)"></i>sem cor = não ajuda agora</span><span class="muted">· cada cor foi medida no histórico do ativo: passe o mouse na célula para ver quanto acertou</span></div>
+    <div class="legend" title="O sentido e o peso de cada cor vêm do histórico do próprio ativo (~30 dias de M5, recalibrado a cada 15 min): se seguir aquele sinal acertou mais de 50% num trade 1:1, a cor segue o sinal; se o preço costumava voltar, a cor vai contra; perto de 50%, fica sem cor."><span><i style="background:var(--up)"></i>ajuda a COMPRA</span><span><i style="background:var(--down)"></i>ajuda a VENDA</span><span><i style="background:var(--warning)"></i>cuidado (nível no caminho, esticado, custo)</span><span><i style="background:repeating-linear-gradient(135deg,var(--nogo) 0 3px,transparent 3px 5px);outline:1px solid var(--nogo)"></i>não operar (roxo listrado)</span><span><i style="background:var(--border)"></i>sem cor = não ajuda agora</span><span class="muted">· cada cor foi medida no histórico do ativo: passe o mouse na célula para ver quanto acertou</span></div>
     <div class="table-wrap">
       <table id="tbl">
         <thead><tr>
@@ -257,7 +257,7 @@ td.b-w1 { background-blend-mode: normal; } td.b-buy.b-w1 { background: rgba(51,1
           <th data-k="flow_imbalance" title="Saldo comprador−vendedor em 5 min. REAL = agressão de negócios (BTC/ETH via OKX). Sem etiqueta = PROXY: ticks de cotação subindo vs caindo (CFD e moedas).">Fluxo 5 min</th>
           <th data-k="move_5m_atr" title="Quanto o preço andou nos últimos 5 min, em ATRs de M5">Veloc. 5m</th>
           <th data-k="spread_atr" id="thStop" title="Em cima: o stop escolhido (1, 2 ou 3 × ATR(14) do M5), em pips nas moedas e pontos nos demais. Embaixo: spread atual (≈ = estimado, fonte pública) e quanto ele pesa nesse stop. Acima de 25% do stop o custo come boa parte de um scalp. Ordena pelo peso do spread.">Stop 1× ATR · spread</th>
-          <th data-k="hit" title="Acerto HISTÓRICO de um trade 1:1 (alvo = stop = 1, 2 ou 3 ATRs do M5, conforme o seletor; prazo de 1, 3 ou 6 h) nas vezes em que o ativo esteve na MESMA situação de agora: lado do VWAP, sentido dos últimos 15 min e período do dia (~30 dias de M5). O número é a taxa AJUSTADA pelo tamanho da amostra (com poucos casos fica perto de 50%). Embaixo: o acerto necessário para pagar o spread. VERDE = acima do necessário com folga estatística; AMARELO = pode ser acaso; CINZA = poucos casos; VERMELHO ✕ evitar = nenhum lado paga o custo. Estatística do passado, não previsão."><span id="thHit">Acerto hist. 1:1</span></th>
+          <th data-k="hit" title="Acerto HISTÓRICO de um trade 1:1 (alvo = stop = 1, 2 ou 3 ATRs do M5, conforme o seletor; prazo de 1, 3 ou 6 h) nas vezes em que o ativo esteve na MESMA situação de agora: lado do VWAP, sentido dos últimos 15 min e período do dia (~30 dias de M5). O número é a taxa AJUSTADA pelo tamanho da amostra (com poucos casos fica perto de 50%). Embaixo: o acerto necessário para pagar o spread. VERDE = acima do necessário com folga estatística; AMARELO = pode ser acaso; CINZA = poucos casos; ROXO ✕ evitar = nenhum lado paga o custo. Estatística do passado, não previsão."><span id="thHit">Acerto hist. 1:1</span></th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -943,7 +943,7 @@ function apply(s) {
   const warns = [];
   if (s.missing_symbols?.length) warns.push(`Não encontrados nesta fonte: ${s.missing_symbols.join(", ")}${s.source === "Exness API" ? " (a API da Exness não cobre índices — use o MT5 para eles)" : ""}.`);
   if (s.server_offset?.source === "assumed_0") warns.push("Fuso do servidor MT5 não detectado (sem tick recente); assumido UTC+0. Se não for, defina MT5_SERVER_UTC_OFFSET.");
-  if (s.source && s.source.startsWith("Pública")) warns.push("Fonte pública: preços de mercado (OKX e Yahoo), próximos mas não iguais aos da Exness; spread estimado; sem dados da sua conta. O Brent (Yahoo) pode ter alguns minutos de atraso.");
+  if (s.source && s.source.startsWith("Pública")) warns.push("Fonte pública: preços de mercado (OKX e Yahoo), próximos mas não iguais aos da Exness; spread estimado; sem dados da sua conta. US30, JP225, HK50 e CHINA50 chegam com 10 a 15 min de atraso: ficam como “não operar” (só contexto).");
   const errs = s.source_status?.errors; if (errs && errs.length) warns.push("Falhas recentes na coleta: " + errs[errs.length - 1]);
   const ws = s.source_status?.ws; if (ws && Object.values(ws).some((v) => v !== "conectado")) warns.push(`WebSocket Exness: ticks ${ws.ticks}, eventos ${ws.events}.`);
   $("#warnBanner").style.display = warns.length ? "block" : "none"; $("#warnBanner").textContent = warns.join("  ");

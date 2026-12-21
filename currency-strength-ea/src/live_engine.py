@@ -207,7 +207,7 @@ class Engine:
                 continue
             r["bias"] = b
             prev = self._bias_prev.get(r["key"])
-            if prev and prev["dir"] and prev["strong"] and b["dir"] != prev["dir"]:
+            if prev and prev["dir"] and prev["strong"] and b["dir"] != prev["dir"] and (r.get("feed_delay_s") or 0) < 300:
                 self._flips[r["key"]] = {"from": prev["label"], "to": b["label"], "at": now, "price": r.get("price"),
                                          "symbol": r["symbol"], "why": b["nogo"]}
             if b["strong"] or b["dir"] == 0 or (prev and b["dir"] != prev["dir"]):
