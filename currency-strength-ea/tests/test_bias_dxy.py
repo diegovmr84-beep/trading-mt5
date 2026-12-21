@@ -265,7 +265,8 @@ def test_cotacao_parada_na_pausa_da_cme_nao_vira_alerta():
 def test_indices_da_asia_na_lista_com_fonte_e_moeda_do_ponto():
     from src.live_assets import usd_per_quote
     from src.live_engine import session_closed
-    assert {"JP225", "HK50", "CHINA50"} <= set(DEFAULT_WATCHLIST)
+    from src.live_assets import OPTIONAL_ASSETS
+    assert {"JP225", "HK50", "CHINA50"} <= set(OPTIONAL_ASSETS)
     assert ps.FEEDS["JP225"] == ("yahoo", "NIY=F") and ps.FEEDS["HK50"][1] == "^HSI" and ps.FEEDS["CHINA50"][1] == "2823.HK" and ps.SCALE_REF["CHINA50"][0] == "XIN9.FGI"
     assert usd_per_quote("JP225", 61000, {"USDJPY": 152.0}) == pytest.approx(1 / 152)
     assert usd_per_quote("JP225m", 61000) == pytest.approx(1 / 150)          # sem USDJPY ao vivo: reserva

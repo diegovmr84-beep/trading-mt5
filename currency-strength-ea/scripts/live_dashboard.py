@@ -6,8 +6,9 @@ Uso:
     python -m scripts.live_dashboard --source mt5      # MT5 aberto (Windows): inclui índices
     python -m scripts.live_dashboard --demo            # dado SINTÉTICO, só para ver a tela
 
-Ativos padrão: XAUUSD, XAGUSD, UKOIL, BTCUSD, ETHUSD, EURUSD, GBPUSD, USDJPY, DXY, USTEC,
-US500, US30 (o nome na corretora, com ou sem sufixo "m", é descoberto sozinho).
+Ativos padrão (todos em tempo real na fonte pública): XAUUSD, XAGUSD, UKOIL, BTCUSD, ETHUSD, DXY,
+USTEC, US500 (o nome na corretora, com ou sem sufixo "m", é descoberto sozinho). Pares de moedas,
+US30, JP225, HK50 e CHINA50 via --assets.
 Índices (USTEC, US30, US500, JP225) e USOIL via --assets, só com --source mt5.
 BTC e ETH ganham fluxo real (agressão, baleias, funding, open interest) da OKX, dado público.
 

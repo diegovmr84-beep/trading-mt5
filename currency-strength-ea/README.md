@@ -101,9 +101,11 @@ pytest tests/ -v
 ## Dashboard ao vivo para scalping (`scripts/live_dashboard.py`)
 
 Painel pessoal, local, atualizado a cada ~2 s, para scalps curtos em **ouro, prata, Brent, BTC, ETH,
-EURUSD, GBPUSD, USDJPY, os índices USTEC, US500 e US30 e os da Ásia JP225, HK50 e CHINA50**, com o **DXY** (índice do dólar) como
-termômetro. AUDUSD, USDCAD e USDCHF saíram da lista padrão (spread alto para scalp na conta
-Standard); continuam disponíveis com `--assets`. Não dá ordem de compra/venda: a coluna "Viés"
+USTEC e US500** (tudo em tempo real na fonte pública), com o **DXY** (índice do dólar) como
+termômetro. Fora da lista padrão, mas disponíveis com `--assets`: os pares EURUSD, GBPUSD e USDJPY
+(continuam sendo baixados em segundo plano para calcular o DXY), AUDUSD, USDCAD e USDCHF (spread alto)
+e os índices com 10–15 min de atraso na fonte pública: US30, JP225, HK50 e CHINA50. Exemplo:
+`--assets XAUUSD,BTCUSD,DXY,USTEC,JP225`. Não dá ordem de compra/venda: a coluna "Viés"
 resume o que as outras colunas mostram, cada uma pesada pelo quanto acertou no histórico recente
 do próprio ativo, e nada disso foi validado como edge (ver veredicto da Fase 4). Mostra o estado do
 mercado, o estado da sua conta no dia e registra o snapshot quando você entra num trade, para medir

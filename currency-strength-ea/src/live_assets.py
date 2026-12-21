@@ -79,8 +79,11 @@ FX_MAJORS = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF")
 FX_PANEL = ("EURUSD", "GBPUSD", "USDJPY")
 
 # Padrão. Índices dos EUA: fonte pública (aproximados) ou MT5; a Trader API da Exness não os tem.
-DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", *FX_PANEL, "DXY", "USTEC", "US500", "US30",
-                     "JP225", "HK50", "CHINA50"]
+# Só o que chega em TEMPO REAL pela fonte pública. Fora do padrão (voltam com --assets, ex. pelo MT5):
+# os pares de moedas (o DXY continua, calculado com eles em segundo plano) e os índices com atraso
+# de 10–15 min na fonte pública: US30, JP225, HK50 e CHINA50.
+DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", "DXY", "USTEC", "US500"]
+OPTIONAL_ASSETS = [*FX_PANEL, "US30", "JP225", "HK50", "CHINA50"]
 
 # Nomes alternativos usados por corretoras para o mesmo ativo.
 ALIASES = {
