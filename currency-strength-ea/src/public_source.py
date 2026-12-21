@@ -6,6 +6,9 @@ Exness. Junta duas fontes gratuitas:
 - OKX (perpétuos USDT, negócios reais, 24/7): ouro (XAU-USDT-SWAP), prata
   (XAG-USDT-SWAP), BTC, ETH e WTI (CL-USDT-SWAP, para USOIL). Preço, candles
   com volume financeiro em US$ e, no engine, fluxo de agressão real.
+- MEXC (perpétuos USDT, dado público): US30, JP225 e HK50 pelo PREÇO DE ÍNDICE da MEXC
+  (média de fontes externas, atualizada a cada ~1–2 s; conferido contra os futuros: mesma
+  direção minuto a minuto, sem defasagem), com o volume dos negócios do perpétuo.
 - Yahoo Finance (gráfico público): os 6 pares de moedas (cotação à vista,
   atualizada a cada poucos segundos, sem volume) e o Brent (futuro BZ=F, com
   volume da bolsa e, em geral, alguns minutos de atraso).
@@ -33,6 +36,7 @@ from src.live_assets import PROFILES, profile_for, session_closed
 
 UTC = timezone.utc
 OKX = "https://www.okx.com"
+MEXC = "https://contract.mexc.com"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 BARS = {"M1": 1600, "M5": 8640, "H1": 2000}  # ~26h, ~30 dias (base dos estudos), ~3 meses (volume relativo do BTC/ouro vem do coletor OKX)
@@ -58,7 +62,9 @@ FEEDS: dict[str, tuple[str, str]] = {
     # negócios reais), na escala do índice; Dow pelo futuro mini da CME na Yahoo
     "USTEC": ("okx", "QQQ-USDT-SWAP"),
     "US500": ("okx", "SPY-USDT-SWAP"),
-    "US30": ("yahoo", "YM=F"),
+    # Dow, Nikkei e Hang Seng: preço de índice da MEXC (tempo real). Conferido em 2 dias de M1 contra
+    # YM=F / NIY=F / ^HSI: correlação 0,95 / 0,77 / 0,91 no mesmo minuto, sem atraso.
+    "US30": ("mexc", "US30_USDT"),
     # índice do dólar calculado aqui, em tempo real, pela fórmula oficial da ICE com os 6 pares à
     # vista (o DX-Y.NYB da Yahoo chega com ~10 min de atraso). Conferido: ~2 bps do oficial.
     "DXY": ("synth", "DXY"),
@@ -66,8 +72,8 @@ FEEDS: dict[str, tuple[str, str]] = {
     # JP225 da OKX é fino demais: ~1 contrato/dia, spread de 70 pontos). China: não há futuro gratuito;
     # usa o índice à vista do Hang Seng e, para o A50, o ETF 2823.HK na escala do índice (o índice
     # XIN9 da Yahoo não tem candles intradiários). Os dois só no pregão de HK, com atraso.
-    "JP225": ("yahoo", "NIY=F"),
-    "HK50": ("yahoo", "^HSI"),
+    "JP225": ("mexc", "JP225_USDT"),
+    "HK50": ("mexc", "HK50_USDT"),
     "CHINA50": ("yahoo", "2823.HK"),
 }
 
@@ -82,10 +88,10 @@ SCALE_REF = {"USTEC": ("^NDX", "QQQ", 41.07), "US500": ("^GSPC", "SPY", 10.01), 
 SCALE_REFRESH_S = 6 * 3600
 # histórico longo (2 anos de H1) para o estudo de notícias: futuros da CME na Yahoo
 # (os perpétuos dos ETFs na OKX são de 2026). Atraso não importa para histórico.
-LONG_FEED = {"UKOIL": "BZ=F", "USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F", "DXY": "DX-Y.NYB"}
+LONG_FEED = {"UKOIL": "BZ=F", "JP225": "NIY=F", "HK50": "^HSI", "USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F", "DXY": "DX-Y.NYB"}
 # futuros pela Yahoo chegam com ~10 min de atraso (medido: CME e ICE). O painel mostra
 # "atraso" em vez de "parada" e só avisa quando passa disso.
-FEED_DELAY_S = {"US30": 600, "JP225": 600, "HK50": 900, "CHINA50": 900}
+FEED_DELAY_S = {"CHINA50": 900}
 
 # casas decimais, tamanho do contrato (1 lote) na Exness e spread TÍPICO da conta
 # Standard da Exness, em preço. Estimativas: corrija com --spreads se a sua conta
@@ -115,16 +121,17 @@ SPEC: dict[str, tuple[int, float, float]] = {
 
 SOURCE_NOTE = {
     "okx": "OKX perpétuo (negócios reais, 24/7)",
+    "mexc": "preço de índice da MEXC (tempo real)",
     "yahoo": "Yahoo Finance",
     "synth": "calculado",
 }
 INDEX_NOTE = {
     "USTEC": "≈ perpétuo do QQQ na OKX × razão Nasdaq 100 / QQQ (tempo real; o nível pode diferir alguns pontos da Exness)",
     "US500": "≈ perpétuo do SPY na OKX × razão S&P 500 / SPY (tempo real; o nível pode diferir alguns pontos da Exness)",
-    "US30": "futuro mini Dow (YM) da CME via Yahoo: preço do futuro e cotação ATRASADA",
+    "US30": "preço de índice da MEXC (tempo real; o nível pode diferir algumas dezenas de pontos do CFD da Exness)",
     "DXY": "calculado em tempo real pela fórmula da ICE com 6 pares à vista (Yahoo); termômetro do dólar, referência",
-    "JP225": "futuro do Nikkei em ienes (NIY) da CME via Yahoo: quase 24 h, cotação ATRASADA ~10 min",
-    "HK50": "índice Hang Seng à vista via Yahoo: só no pregão de Hong Kong, cotação ATRASADA (o futuro e o CFD seguem à noite)",
+    "JP225": "preço de índice da MEXC (tempo real, quase 24 h)",
+    "HK50": "preço de índice da MEXC (tempo real; segue o pregão de Hong Kong, dia e noite)",
     "CHINA50": "≈ ETF do FTSE China A50 em Hong Kong (2823.HK) × razão índice/ETF, via Yahoo: só no pregão, cotação ATRASADA (o futuro e o CFD seguem à noite)",
 }
 
@@ -233,6 +240,7 @@ def _yahoo_to_df(result: dict, freq: str | None = None) -> pd.DataFrame:
 
 
 OKX_BAR = {"M1": "1m", "M5": "5m", "H1": "1H"}
+MEXC_BAR = {"M1": ("Min1", 60), "M5": ("Min5", 300), "H1": ("Min60", 3600)}
 YAHOO_INTERVAL = {"M1": ("1m", "5d"), "M5": ("5m", "60d"), "H1": ("60m", "1y")}
 PANDAS_FREQ = {"M1": "1min", "M5": "5min", "H1": "1h"}
 YAHOO_RECENT_S = {"M1": 3 * 3600, "M5": 12 * 3600, "H1": 5 * 86400}
@@ -243,7 +251,7 @@ YAHOO_GAP_S = 3.0  # intervalo mínimo entre duas chamadas ao Yahoo
 
 class PublicSource:
     is_demo = False
-    name = "Pública (OKX + Yahoo)"
+    name = "Pública (OKX + MEXC + Yahoo)"
     offset_source = "utc"
     offset_s = 0
     account = {"server": "fonte pública", "currency": None, "login": None}
@@ -274,7 +282,8 @@ class PublicSource:
         self._yahoo_lock = threading.Lock()
         self._yahoo_next = 0.0        # monotonic: próxima chamada permitida
         self._yahoo_cool = 0.0        # pausa crescente depois de 429
-        self.scale: dict[str, tuple[float, float, str]] = {}   # índice -> (razão, monotonic, origem)
+        self.scale: dict[str, tuple[float, float, str]] = {}
+        self._mexc_cool = 0.0       # monotonic: pausa depois de limite de consultas da MEXC   # índice -> (razão, monotonic, origem)
 
     # -- HTTP ------------------------------------------------------------------------
     def _get_json(self, url: str, params: dict | None = None, timeout: float = 10.0) -> dict:
@@ -294,6 +303,49 @@ class PublicSource:
         if str(j.get("code")) != "0":
             raise RuntimeError(f"OKX {path}: {j.get('code')} {j.get('msg')}")
         return j.get("data", [])
+
+    def _mexc(self, path: str, params: dict | None = None) -> dict:
+        j = self._get_json(MEXC + path, params)
+        if not j.get("success"):
+            raise RuntimeError(f"MEXC {path}: {j.get('code')} {j.get('message')}")
+        return j.get("data") or {}
+
+    def _mexc_kline(self, sym: str, tf: str, end: int | None = None, start: int | None = None) -> pd.DataFrame:
+        """Candles do PREÇO DE ÍNDICE com o volume financeiro (US$) dos negócios do perpétuo."""
+        interval, _ = MEXC_BAR[tf]
+        p = {"interval": interval}
+        if end:
+            p["end"] = end
+        if start:
+            p["start"] = start
+        idx = self._mexc(f"/api/v1/contract/kline/index_price/{sym}", p)
+        if not idx.get("time"):
+            return _empty_candles()
+        df = pd.DataFrame({c: idx[c] for c in ("open", "high", "low", "close")},
+                          index=pd.to_datetime(np.asarray(idx["time"], dtype="int64"), unit="s", utc=True)).astype(float)
+        try:
+            tr = self._mexc(f"/api/v1/contract/kline/{sym}", p)
+            vol = pd.Series(tr.get("amount") or [], index=pd.to_datetime(np.asarray(tr.get("time") or [], dtype="int64"), unit="s", utc=True), dtype=float)
+            df["tick_volume"] = vol.reindex(df.index).fillna(0.0)
+        except Exception:  # noqa: BLE001 - sem volume, o preço ainda serve
+            df["tick_volume"] = 0.0
+        return df[CANDLE_COLS].sort_index()
+
+    def _mexc_history(self, sym: str, tf: str, n: int) -> pd.DataFrame:
+        step = MEXC_BAR[tf][1]
+        parts, end, got = [], int(time.time()), 0
+        while got < n:
+            df = self._mexc_kline(sym, tf, end=end, start=end - 1999 * step)
+            if df.empty:
+                break
+            parts.append(df)
+            got += len(df)
+            end = int(df.index[0].timestamp()) - step
+            time.sleep(0.15)
+        if not parts:
+            return _empty_candles()
+        df = pd.concat(parts)
+        return df[~df.index.duplicated(keep="last")].sort_index()
 
     def _yahoo(self, symbol: str, params: dict) -> dict:
         with self._yahoo_lock:  # uma chamada por vez, espaçadas
@@ -360,7 +412,10 @@ class PublicSource:
         return val
 
     def _index_df(self, key: str, df: pd.DataFrame) -> pd.DataFrame:
-        """Põe o ETF na escala do índice e tira os candles com a CME fechada."""
+        """Põe o ETF na escala do índice e tira os candles com a CME fechada. Na MEXC, tira os
+        candles sem nenhuma variação (índice parado com o pregão fechado), que zerariam o ATR."""
+        if FEEDS.get(key, ("",))[0] == "mexc" and not df.empty:
+            df = df[df["high"] > df["low"]]
         if (key not in INDEX_KEYS and key not in SCALE_REF) or df.empty:
             return df
         if key in INDEX_KEYS:
@@ -468,10 +523,13 @@ class PublicSource:
         try:
             if cached is None:
                 self.log(f"  histórico {symbol} {tf}...")
-                df = self._okx_history(sym, tf, BARS[tf]) if prov == "okx" else self._yahoo_history(sym, tf)
+                df = (self._okx_history(sym, tf, BARS[tf]) if prov == "okx" else
+                      self._mexc_history(sym, tf, BARS[tf]) if prov == "mexc" else self._yahoo_history(sym, tf))
                 df = self._index_df(symbol, df)
             else:
-                new = self._index_df(symbol, self._okx_recent(sym, tf) if prov == "okx" else self._yahoo_recent(sym, tf))
+                new = self._index_df(symbol, self._okx_recent(sym, tf) if prov == "okx" else
+                                     self._mexc_kline(sym, tf, start=int(time.time()) - 20 * MEXC_BAR[tf][1]) if prov == "mexc" else
+                                     self._yahoo_recent(sym, tf))
                 df = pd.concat([cached[cached.index < new.index[0]], new]) if len(new) else cached
         except Exception as exc:
             self.errors.append(f"{datetime.now(UTC):%H:%M:%S} {symbol} {tf}: {exc}")
@@ -495,6 +553,8 @@ class PublicSource:
             return _empty_candles()
         if prov == "okx":
             return self._okx_history(sym, "H1", days * 24)
+        if prov == "mexc":
+            return self._mexc_history(sym, "H1", days * 24)
         res = self._yahoo(sym, {"interval": "60m", "range": "2y" if days > 365 else "1y"})
         df = _yahoo_to_df(res, "1h")
         if symbol in SCALE_REF and not df.empty:
@@ -515,7 +575,7 @@ class PublicSource:
 
     @staticmethod
     def _refresh(symbol: str, tf: str) -> float:
-        return (REFRESH_S if FEEDS[symbol][0] == "okx" else YAHOO_REFRESH_S)[tf]
+        return (REFRESH_S if FEEDS[symbol][0] in ("okx", "mexc") else YAHOO_REFRESH_S)[tf]
 
     def rates(self, symbol: str, tf: str) -> pd.DataFrame:
         key = (symbol, tf)
@@ -617,6 +677,30 @@ class PublicSource:
                 mid = (float(r["bidPx"]) + float(r["askPx"])) / 2 * self.ratio(k)
                 self._set_tick(k, mid, datetime.fromtimestamp(int(r["ts"]) / 1000, UTC))
 
+    def _poll_mexc(self) -> None:
+        cme = bool(cme_open(pd.DatetimeIndex([pd.Timestamp.now(tz=UTC)]))[0])
+        for k in self.keys:
+            if FEEDS[k][0] != "mexc" or (k in INDEX_KEYS and not cme):
+                continue
+            if time.monotonic() < self._mexc_cool:
+                return
+            try:
+                d = self._mexc(f"/api/v1/contract/index_price/{FEEDS[k][1]}")
+            except RuntimeError as exc:
+                if "510" in str(exc):   # limite de consultas: pausa 15 s em vez de insistir
+                    self._mexc_cool = time.monotonic() + 15
+                raise
+            px = d.get("indexPrice")
+            if not px:
+                continue
+            ts = datetime.fromtimestamp(int(d.get("timestamp") or time.time() * 1000) / 1000, UTC)
+            with self.lock:
+                prev = self.last.get(k)
+            half = self.spread.get(k, 0.0) / 2
+            if prev and abs((prev["bid"] + half) - float(px)) < 1e-9:
+                ts = prev["time_utc"]   # índice parado (pregão fechado): mantém a hora da última mudança
+            self._set_tick(k, float(px), ts)
+
     def _poll_yahoo(self, sym: str) -> None:
         now = int(time.time())
         res = self._yahoo(sym, {"interval": "1m", "period1": now - 600, "period2": now + 60})
@@ -632,6 +716,10 @@ class PublicSource:
                     self._poll_okx()
                 except Exception as exc:
                     self.errors.append(f"{datetime.now(UTC):%H:%M:%S} OKX: {exc}")
+                try:
+                    self._poll_mexc()
+                except Exception as exc:
+                    self.errors.append(f"{datetime.now(UTC):%H:%M:%S} MEXC: {exc}")
                 next_okx = t0 + self.tick_every_s
             live = [y for k, y in ysyms if not session_closed(profile_for(k), datetime.now(UTC))[0]]   # índice fechado: não gasta consulta
             if live and time.monotonic() >= self._yahoo_next and not (self._loader and self._loader.is_alive()):

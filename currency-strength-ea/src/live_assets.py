@@ -37,6 +37,7 @@ class AssetProfile:
     trades_weekend: bool = False
     session_only: bool = False     # a fonte só cota no pregão (`cash`): fora dele, mercado fechado, não "parado"
     quote_ccy: str = "USD"         # moeda em que o ponto do índice é cotado (lucro em JPY/HKD é convertido)
+    quote_hours: tuple | None = None  # (fuso, abre, fecha) em que a fonte cota, se diferente de `cash`; fecha < abre = vira a noite
 
 
 CME_DAY = ("NY", (18, 0), (6, 0, 1, 2, 3))  # domingo a quinta, 18:00 NY
@@ -51,9 +52,10 @@ PROFILES: dict[str, AssetProfile] = {p.key: p for p in [
     AssetProfile("US500", "S&P 500", "índice", CME_DAY, ("NY", (9, 30), (16, 0)), True, 15, api=False),
     AssetProfile("JP225", "Nikkei 225", "índice", ("TKY", (17, 0), (0, 1, 2, 3, 4)), ("TKY", (9, 0), (15, 30)), True, 15, api=False,
                  quote_ccy="JPY"),
-    # China: na fonte pública só há o índice à vista (sem futuro gratuito), então só cota no pregão
+    # Hang Seng: o preço de índice da MEXC segue o pregão diurno e o noturno de Hong Kong (09:15–03:00)
     AssetProfile("HK50", "Hang Seng (Hong Kong)", "índice", ("SHA", (9, 30), (0, 1, 2, 3, 4)), ("SHA", (9, 30), (16, 0)), False, 15,
-                 api=False, session_only=True, quote_ccy="HKD"),
+                 api=False, session_only=True, quote_ccy="HKD", quote_hours=("SHA", (9, 15), (3, 0))),
+    # A50: na fonte pública só há o ETF à vista em HK (sem futuro gratuito), então só cota no pregão
     AssetProfile("CHINA50", "FTSE China A50", "índice", ("SHA", (9, 30), (0, 1, 2, 3, 4)), ("SHA", (9, 30), (15, 0)), False, 15,
                  api=False, session_only=True),
     AssetProfile("XAUUSD", "Ouro", "metal", CME_DAY, ("NY", (8, 20), (13, 30)), True, 15, api=True),
@@ -80,10 +82,10 @@ FX_PANEL = ("EURUSD", "GBPUSD", "USDJPY")
 
 # Padrão. Índices dos EUA: fonte pública (aproximados) ou MT5; a Trader API da Exness não os tem.
 # Só o que chega em TEMPO REAL pela fonte pública. Fora do padrão (voltam com --assets, ex. pelo MT5):
-# os pares de moedas (o DXY continua, calculado com eles em segundo plano) e os índices com atraso
-# de 10–15 min na fonte pública: US30, JP225, HK50 e CHINA50.
-DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", "DXY", "USTEC", "US500"]
-OPTIONAL_ASSETS = [*FX_PANEL, "US30", "JP225", "HK50", "CHINA50"]
+# os pares de moedas (o DXY continua, calculado com eles em segundo plano) e o CHINA50, que na fonte
+# pública chega com ~15 min de atraso.
+DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", "DXY", "USTEC", "US500", "US30", "JP225", "HK50"]
+OPTIONAL_ASSETS = [*FX_PANEL, "CHINA50"]
 
 # Nomes alternativos usados por corretoras para o mesmo ativo.
 ALIASES = {
@@ -150,15 +152,17 @@ def usd_per_quote(symbol: str, price: float | None, fx: dict | None = None) -> f
 
 def session_closed(profile, now: datetime) -> tuple[bool, int | None]:
     """Para ativos que a fonte só cota no pregão (`session_only`): (fechado agora?, minutos até abrir)."""
-    if not getattr(profile, "session_only", False) or not profile.cash:
+    hours = getattr(profile, "quote_hours", None) or profile.cash
+    if not getattr(profile, "session_only", False) or not hours:
         return False, None
-    tz, (oh, om), (ch, cm) = profile.cash
+    tz, (oh, om), (ch, cm) = hours
+    overnight = (ch, cm) <= (oh, om)
     d0 = local_now(tz, now).date()
-    for k in range(0, 8):
+    for k in range(-1, 8):
         day = d0 + timedelta(days=k)
         if day.weekday() >= 5:
             continue
-        o, c = local_to_utc(tz, day, oh, om), local_to_utc(tz, day, ch, cm)
+        o, c = local_to_utc(tz, day, oh, om), local_to_utc(tz, day + timedelta(days=1 if overnight else 0), ch, cm)
         if now < c:
             return (now < o), (round((o - now).total_seconds() / 60) if now < o else None)
     return True, None

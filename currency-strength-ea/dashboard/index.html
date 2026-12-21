@@ -943,7 +943,7 @@ function apply(s) {
   const warns = [];
   if (s.missing_symbols?.length) warns.push(`Não encontrados nesta fonte: ${s.missing_symbols.join(", ")}${s.source === "Exness API" ? " (a API da Exness não cobre índices — use o MT5 para eles)" : ""}.`);
   if (s.server_offset?.source === "assumed_0") warns.push("Fuso do servidor MT5 não detectado (sem tick recente); assumido UTC+0. Se não for, defina MT5_SERVER_UTC_OFFSET.");
-  if (s.source && s.source.startsWith("Pública")) warns.push("Fonte pública: preços de mercado (OKX e Yahoo), próximos mas não iguais aos da Exness; spread estimado; sem dados da sua conta. US30, JP225, HK50 e CHINA50 chegam com 10 a 15 min de atraso: ficam como “não operar” (só contexto).");
+  if (s.source && s.source.startsWith("Pública")) warns.push("Fonte pública: preços de mercado (OKX, MEXC e Yahoo), próximos mas não iguais aos da Exness; spread estimado; sem dados da sua conta. US30, JP225 e HK50 vêm do preço de índice da MEXC (tempo real); o nível pode diferir algumas dezenas de pontos do CFD.");
   const errs = s.source_status?.errors; if (errs && errs.length) warns.push("Falhas recentes na coleta: " + errs[errs.length - 1]);
   const ws = s.source_status?.ws; if (ws && Object.values(ws).some((v) => v !== "conectado")) warns.push(`WebSocket Exness: ticks ${ws.ticks}, eventos ${ws.events}.`);
   $("#warnBanner").style.display = warns.length ? "block" : "none"; $("#warnBanner").textContent = warns.join("  ");

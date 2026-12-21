@@ -101,11 +101,11 @@ pytest tests/ -v
 ## Dashboard ao vivo para scalping (`scripts/live_dashboard.py`)
 
 Painel pessoal, local, atualizado a cada ~2 s, para scalps curtos em **ouro, prata, Brent, BTC, ETH,
-USTEC e US500** (tudo em tempo real na fonte pública), com o **DXY** (índice do dólar) como
-termômetro. Fora da lista padrão, mas disponíveis com `--assets`: os pares EURUSD, GBPUSD e USDJPY
-(continuam sendo baixados em segundo plano para calcular o DXY), AUDUSD, USDCAD e USDCHF (spread alto)
-e os índices com 10–15 min de atraso na fonte pública: US30, JP225, HK50 e CHINA50. Exemplo:
-`--assets XAUUSD,BTCUSD,DXY,USTEC,JP225`. Não dá ordem de compra/venda: a coluna "Viés"
+USTEC, US500, US30, JP225 e HK50** (tudo em tempo real na fonte pública), com o **DXY** (índice do
+dólar) como termômetro. Fora da lista padrão, mas disponíveis com `--assets`: os pares EURUSD, GBPUSD
+e USDJPY (continuam sendo baixados em segundo plano para calcular o DXY), AUDUSD, USDCAD e USDCHF
+(spread alto) e o CHINA50 (~15 min de atraso na fonte pública). Exemplo:
+`--assets XAUUSD,BTCUSD,DXY,USTEC,CHINA50`. Não dá ordem de compra/venda: a coluna "Viés"
 resume o que as outras colunas mostram, cada uma pesada pelo quanto acertou no histórico recente
 do próprio ativo, e nada disso foi validado como edge (ver veredicto da Fase 4). Mostra o estado do
 mercado, o estado da sua conta no dia e registra o snapshot quando você entra num trade, para medir
@@ -245,18 +245,21 @@ painel aberto entra com a agenda oficial e medição em M5. O ForexFactory não 
 divulgado, então o estudo mede o tamanho e o comportamento da reação, não a direção pela surpresa.
 `--no-calendar` desliga tudo isso.
 
-**Índices da Ásia na fonte pública.** JP225 = futuro do Nikkei em ienes da CME (NIY, via Yahoo):
-quase 24 h, com volume, ~10 min de atraso (o perpétuo JP225 da OKX existe, mas negocia ~1 contrato
-por dia, com spread de 70 pontos). Não há futuro gratuito da China: HK50 = índice Hang Seng à vista
-e CHINA50 = ETF do FTSE China A50 em Hong Kong (2823.HK) na escala do índice (o índice XIN9 da Yahoo
-não tem candles intradiários). Os dois só cotam no pregão de Hong Kong, com atraso; fora dele a
-linha mostra "fechado · abre em X" e não dá viés. O futuro e o CFD da corretora seguem à noite: para
-eles, use o MT5. Como as decisões são rápidas, **todo ativo com atraso de 5 min ou mais fica como "não
-operar"** (roxo listrado), não dispara alerta de viés nem de virada: US30, JP225, HK50 e CHINA50
-servem só de contexto na fonte pública. O Brent (UKOIL) passou a vir do perpétuo BZ da OKX, em tempo
-real e com fluxo de negócios. Os pares de moedas vêm da Yahoo sem atraso, mas a cotação só muda a
-cada ~30–60 s. O valor do ponto do JP225 é convertido de iene pelo USDJPY ao vivo e o do HK50 de
-dólar de HK; os spreads (7, 6 e 6 pontos) são estimativas, corrija com `--spreads`.
+**US30, JP225 e HK50 em tempo real (MEXC).** Os três vêm do PREÇO DE ÍNDICE público da MEXC
+(média de fontes externas que a corretora usa nos perpétuos, atualizada a cada 1–2 s), com o volume
+dos negócios do perpétuo. Conferido em 2 dias de candles de 1 min contra os futuros oficiais (YM, NIY
+e Hang Seng): mesmo minuto, sem defasagem, correlação de 0,95 (US30), 0,77 (JP225) e 0,91 (HK50).
+O preço negociado dos perpétuos é fino demais no JP225 (spread ~170 pontos), por isso o índice. Limites:
+o índice do US30 fica parado entre ~22:00 e ~00:00 UTC (a linha mostra "cotação parada"; o CFD da
+Exness volta às 23:00 UTC); o HK50 segue o pregão diurno e o noturno de Hong Kong (09:15–03:00 de
+HK), fora disso "fechado · abre em X"; o nível pode diferir algumas dezenas de pontos do CFD (base
+entre índice e futuro). O histórico longo (estudo de notícias) segue pela Yahoo: YM, NIY e ^HSI.
+CHINA50 continua fora do padrão: a única fonte gratuita é o ETF 2823.HK, com ~15 min de atraso e só
+no pregão diurno. Ativo com atraso de 5 min ou mais fica como "não operar" (roxo listrado) e não
+dispara alerta de viés nem de virada. O Brent (UKOIL) vem do perpétuo BZ da OKX, em tempo real e com
+fluxo de negócios. Os pares de moedas vêm da Yahoo sem atraso, mas a cotação só muda a cada ~30–60 s.
+O valor do ponto do JP225 é convertido de iene pelo USDJPY ao vivo e o do HK50 de dólar de HK; os
+spreads (2,5, 7 e 6 pontos) são estimativas, corrija com `--spreads`.
 
 **O que o histórico mostrou sobre as colunas** (30 dias, 10 ativos, trade 1:1): nenhuma coluna
 sozinha passou de ~2 pontos acima de 50%. Os efeitos mais estáveis: cruzamento recente do VWAP

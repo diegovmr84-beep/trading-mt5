@@ -298,14 +298,14 @@ def row_bias(row: dict, cal: dict | None, dxy_ctx: dict | None = None) -> dict:
         nogo = "mercado fechado"
     elif (row.get("feed_delay_s") or 0) >= 300:
         nogo = f"cotação atrasada ~{round(row['feed_delay_s'] / 60)} min"
+    elif row.get("quote_age_s") is not None and row["quote_age_s"] - (row.get("feed_delay_s") or 0) >= 120:
+        nogo = "cotação parada"
     elif row.get("news") and row["news"].get("block"):
         nogo = "notícia forte"
     elif sa is not None and sa >= COST_BAD:
         nogo = "custo alto"
     elif h and h.get("verdict") == "desfavorável" and key not in REFERENCE:
         nogo = "nenhum lado paga o spread"
-    elif row.get("quote_age_s") is not None and row["quote_age_s"] - (row.get("feed_delay_s") or 0) >= 120:
-        nogo = "cotação parada"
     support, against = (buy, sell) if score > 0 else (sell, buy)
     if abs(score) >= 1.2 and against <= 0.5 * support:
         label, d = ("compra" if score > 0 else "venda"), (1 if score > 0 else -1)

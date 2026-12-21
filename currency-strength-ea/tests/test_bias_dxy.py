@@ -266,16 +266,25 @@ def test_indices_da_asia_na_lista_com_fonte_e_moeda_do_ponto():
     from src.live_assets import usd_per_quote
     from src.live_engine import session_closed
     from src.live_assets import OPTIONAL_ASSETS
-    assert {"JP225", "HK50", "CHINA50"} <= set(OPTIONAL_ASSETS)
-    assert ps.FEEDS["JP225"] == ("yahoo", "NIY=F") and ps.FEEDS["HK50"][1] == "^HSI" and ps.FEEDS["CHINA50"][1] == "2823.HK" and ps.SCALE_REF["CHINA50"][0] == "XIN9.FGI"
+    assert {"JP225", "HK50"} <= set(DEFAULT_WATCHLIST) and "CHINA50" in OPTIONAL_ASSETS
+    assert ps.FEEDS["JP225"] == ("mexc", "JP225_USDT") and ps.FEEDS["HK50"] == ("mexc", "HK50_USDT") and ps.FEEDS["US30"][0] == "mexc"
+    assert not {"US30", "JP225", "HK50"} & set(ps.FEED_DELAY_S)
+    assert ps.FEEDS["CHINA50"][1] == "2823.HK" and ps.SCALE_REF["CHINA50"][0] == "XIN9.FGI"
     assert usd_per_quote("JP225", 61000, {"USDJPY": 152.0}) == pytest.approx(1 / 152)
     assert usd_per_quote("JP225m", 61000) == pytest.approx(1 / 150)          # sem USDJPY ao vivo: reserva
     assert usd_per_quote("HK50", 22000) == pytest.approx(1 / 7.8)
     assert usd_per_quote("CHINA50", 12700) == 1.0 and usd_per_quote("USDJPY", 150) == pytest.approx(1 / 150)
     hk = profile_for("HK50")
-    # segunda 03:00 UTC = 11:00 em HK: aberto; 10:00 UTC = 18:00: fechado até terça 09:30 (01:30 UTC)
+    # HK50 (MEXC) segue o dia e a noite de HK: 09:15–03:00. Segunda 03:00 UTC = 11:00 e 10:00 UTC = 18:00: abertos;
+    # 20:00 UTC = terça 04:00 em HK: fechado até 09:15 (01:15 UTC)
     assert session_closed(hk, datetime(2026, 12, 21, 3, 0, tzinfo=UTC)) == (False, None)
-    assert session_closed(hk, datetime(2026, 12, 21, 10, 0, tzinfo=UTC)) == (True, 15 * 60 + 30)
+    assert session_closed(hk, datetime(2026, 12, 21, 10, 0, tzinfo=UTC)) == (False, None)
+    assert session_closed(hk, datetime(2026, 12, 21, 18, 30, tzinfo=UTC)) == (False, None)
+    assert session_closed(hk, datetime(2026, 12, 21, 20, 0, tzinfo=UTC)) == (True, 5 * 60 + 15)
+    # A50 continua só no pregão diurno: 10:00 UTC fechado até terça 09:30 (01:30 UTC)
+    assert session_closed(profile_for("CHINA50"), datetime(2026, 12, 21, 10, 0, tzinfo=UTC)) == (True, 15 * 60 + 30)
+    # sábado 12:00 UTC: HK50 fechado (a noite de sexta acabou às 03:00 de sábado em HK)
+    assert session_closed(hk, datetime(2026, 12, 26, 12, 0, tzinfo=UTC))[0] is True
     # sábado: abre segunda
     assert session_closed(profile_for("CHINA50"), datetime(2026, 12, 26, 12, 0, tzinfo=UTC))[0] is True
     assert session_closed(profile_for("JP225"), datetime(2026, 12, 21, 10, 0, tzinfo=UTC)) == (False, None)
@@ -303,3 +312,21 @@ def test_brent_em_tempo_real_pela_okx():
     from src import public_source as ps
     assert ps.FEEDS["UKOIL"] == ("okx", "BZ-USDT-SWAP") and "UKOIL" not in ps.FEED_DELAY_S
     assert ps.LONG_FEED["UKOIL"] == "BZ=F"
+
+
+def test_mexc_candles_do_indice_com_volume_dos_negocios(monkeypatch):
+    src = ps.PublicSource(log=lambda *a: None)
+    t = [1797800000, 1797800060]
+    def fake(path, params=None):
+        if "index_price" in path:
+            return {"time": t, "open": [1, 2], "high": [2, 3], "low": [0.5, 1.5], "close": [2, 2.5]}
+        return {"time": t, "amount": [100.0, 250.0]}
+    monkeypatch.setattr(src, "_mexc", fake)
+    df = src._mexc_kline("US30_USDT", "M1")
+    assert list(df["close"]) == [2, 2.5] and list(df["tick_volume"]) == [100.0, 250.0]
+    # cotação: índice parado mantém a hora da última mudança (para o painel saber que parou)
+    calls = iter([{"indexPrice": 61000.0, "timestamp": 1797800000000}, {"indexPrice": 61000.0, "timestamp": 1797800100000}])  # /index_price
+    src.keys = ["JP225"]
+    monkeypatch.setattr(src, "_mexc", lambda path, params=None: next(calls))
+    src._poll_mexc(); src._poll_mexc()
+    assert src.tick("JP225")["time_utc"].timestamp() == 1797800000

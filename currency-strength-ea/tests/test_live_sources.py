@@ -165,9 +165,9 @@ def test_fonte_exness_monta_snapshot_com_o_contrato_oficial():
 
 def test_watchlist_padrao_com_indices_dos_eua_e_moedas():
     from src.live_assets import DEFAULT_WATCHLIST
-    assert {"USTEC", "US500", "XAGUSD", "ETHUSD", "UKOIL", "DXY"} <= set(DEFAULT_WATCHLIST)
-    # fora do padrão: pares (só alimentam o DXY) e índices atrasados na fonte pública
-    assert not {"EURUSD", "GBPUSD", "USDJPY", "US30", "JP225", "HK50", "CHINA50"} & set(DEFAULT_WATCHLIST)
+    assert {"USTEC", "US500", "US30", "JP225", "HK50", "XAGUSD", "ETHUSD", "UKOIL", "DXY"} <= set(DEFAULT_WATCHLIST)
+    # fora do padrão: pares (só alimentam o DXY) e o A50, atrasado na fonte pública
+    assert not {"EURUSD", "GBPUSD", "USDJPY", "CHINA50"} & set(DEFAULT_WATCHLIST)
 
 
 def test_moedas_usam_dia_fx_e_pips():
