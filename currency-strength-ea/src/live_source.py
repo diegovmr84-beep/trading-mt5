@@ -374,10 +374,12 @@ DEMO = {  # preço âncora, vol por minuto (log), digits, contrato, passo de lot
     "USDCAD": (1.41, 0.0001, 5, 100000.0, 0.01),
     "USDCHF": (0.89, 0.00012, 5, 100000.0, 0.01),
     "DXY": (106.0, 0.00010, 3, 1000.0, 0.01),
+    "HK50": (22000.0, 0.0005, 2, 1.0, 0.01),
+    "CHINA50": (12700.0, 0.0005, 2, 1.0, 0.01),
 }
 DEMO_SPREAD = {"USTEC": 1.2, "US500": 0.4, "US30": 2.0, "JP225": 7.0, "XAUUSD": 0.16, "BTCUSD": 12.0, "USOIL": 0.02, "UKOIL": 0.025,
                "XAGUSD": 0.02, "ETHUSD": 1.2, "EURUSD": 0.00008, "GBPUSD": 0.0001, "USDJPY": 0.011, "AUDUSD": 0.0001,
-               "USDCAD": 0.00015, "USDCHF": 0.00013, "DXY": 0.02}
+               "USDCAD": 0.00015, "USDCHF": 0.00013, "DXY": 0.02, "HK50": 6.0, "CHINA50": 6.0}
 
 
 def _activity(hours: np.ndarray) -> np.ndarray:

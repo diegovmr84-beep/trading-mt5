@@ -19,7 +19,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from src.live_clock import EVERY_DAY
+from datetime import datetime, timedelta
+
+from src.live_clock import EVERY_DAY, local_now, local_to_utc
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,8 @@ class AssetProfile:
     or_minutes: int
     api: bool
     trades_weekend: bool = False
+    session_only: bool = False     # a fonte só cota no pregão (`cash`): fora dele, mercado fechado, não "parado"
+    quote_ccy: str = "USD"         # moeda em que o ponto do índice é cotado (lucro em JPY/HKD é convertido)
 
 
 CME_DAY = ("NY", (18, 0), (6, 0, 1, 2, 3))  # domingo a quinta, 18:00 NY
@@ -45,7 +49,13 @@ PROFILES: dict[str, AssetProfile] = {p.key: p for p in [
     AssetProfile("USTEC", "Nasdaq 100", "índice", CME_DAY, ("NY", (9, 30), (16, 0)), True, 15, api=False),
     AssetProfile("US30", "Dow Jones 30", "índice", CME_DAY, ("NY", (9, 30), (16, 0)), True, 15, api=False),
     AssetProfile("US500", "S&P 500", "índice", CME_DAY, ("NY", (9, 30), (16, 0)), True, 15, api=False),
-    AssetProfile("JP225", "Nikkei 225", "índice", ("TKY", (17, 0), (0, 1, 2, 3, 4)), ("TKY", (9, 0), (15, 30)), True, 15, api=False),
+    AssetProfile("JP225", "Nikkei 225", "índice", ("TKY", (17, 0), (0, 1, 2, 3, 4)), ("TKY", (9, 0), (15, 30)), True, 15, api=False,
+                 quote_ccy="JPY"),
+    # China: na fonte pública só há o índice à vista (sem futuro gratuito), então só cota no pregão
+    AssetProfile("HK50", "Hang Seng (Hong Kong)", "índice", ("SHA", (9, 30), (0, 1, 2, 3, 4)), ("SHA", (9, 30), (16, 0)), False, 15,
+                 api=False, session_only=True, quote_ccy="HKD"),
+    AssetProfile("CHINA50", "FTSE China A50", "índice", ("SHA", (9, 30), (0, 1, 2, 3, 4)), ("SHA", (9, 30), (15, 0)), False, 15,
+                 api=False, session_only=True),
     AssetProfile("XAUUSD", "Ouro", "metal", CME_DAY, ("NY", (8, 20), (13, 30)), True, 15, api=True),
     AssetProfile("USOIL", "Petróleo WTI", "energia", CME_DAY, ("NY", (9, 0), (14, 30)), True, 15, api=True),
     AssetProfile("UKOIL", "Petróleo Brent", "energia", CME_DAY, ("LON", (8, 0), (19, 30)), True, 15, api=True),
@@ -69,7 +79,8 @@ FX_MAJORS = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF")
 FX_PANEL = ("EURUSD", "GBPUSD", "USDJPY")
 
 # Padrão. Índices dos EUA: fonte pública (aproximados) ou MT5; a Trader API da Exness não os tem.
-DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", *FX_PANEL, "DXY", "USTEC", "US500", "US30"]
+DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", *FX_PANEL, "DXY", "USTEC", "US500", "US30",
+                     "JP225", "HK50", "CHINA50"]
 
 # Nomes alternativos usados por corretoras para o mesmo ativo.
 ALIASES = {
@@ -77,6 +88,8 @@ ALIASES = {
     "US30": ["US30", "DJ30", "WS30"],
     "US500": ["US500", "SPX500", "SP500"],
     "JP225": ["JP225", "JPN225", "NIKKEI225", "N225"],
+    "HK50": ["HK50", "HSI", "HK50Cash", "HKG33", "HSI50"],
+    "CHINA50": ["CHINA50", "CN50", "CHINAA50", "A50", "CHN50", "CHINA A50"],
     "XAUUSD": ["XAUUSD", "GOLD"],
     "USOIL": ["USOIL", "WTI", "XTIUSD"],
     "UKOIL": ["UKOIL", "BRENT", "XBRUSD"],
@@ -112,11 +125,37 @@ def profile_for(key: str) -> AssetProfile:
     return AssetProfile(key, key, "outro", CME_DAY, None, False, 15, api=True)
 
 
-def usd_per_quote(symbol: str, price: float | None) -> float:
+FX_FALLBACK = {"USDJPY": 150.0, "USDHKD": 7.8}
+
+
+def usd_per_quote(symbol: str, price: float | None, fx: dict | None = None) -> float:
     """Quantos US$ vale 1 unidade da moeda COTADA do ativo. Pares com o dólar na
     frente (USDJPY, USDCAD, USDCHF) cotam em outra moeda: 1 JPY = 1/preço US$.
-    Os demais ativos do painel cotam em US$ (fator 1). Assume conta em USD."""
+    Índices cotados em iene (JP225) ou dólar de HK (HK50) usam o USDJPY ao vivo (`fx`)
+    ou um valor de reserva. Os demais cotam em US$ (fator 1). Assume conta em USD."""
+    key = next((k for k, names in ALIASES.items() if any(symbol.upper().startswith(n.upper()) for n in names)), symbol)
+    ccy = PROFILES[key].quote_ccy if key in PROFILES else "USD"
+    if ccy != "USD":
+        pair = "USD" + ccy
+        rate = (fx or {}).get(pair) or FX_FALLBACK.get(pair)
+        return 1.0 / rate if rate else 1.0
     name = "".join(ch for ch in symbol.upper() if ch.isalpha())
     if name.startswith("USD") and len(name) >= 6 and name[3:6] != "USD" and price:
         return 1.0 / price
     return 1.0
+
+
+def session_closed(profile, now: datetime) -> tuple[bool, int | None]:
+    """Para ativos que a fonte só cota no pregão (`session_only`): (fechado agora?, minutos até abrir)."""
+    if not getattr(profile, "session_only", False) or not profile.cash:
+        return False, None
+    tz, (oh, om), (ch, cm) = profile.cash
+    d0 = local_now(tz, now).date()
+    for k in range(0, 8):
+        day = d0 + timedelta(days=k)
+        if day.weekday() >= 5:
+            continue
+        o, c = local_to_utc(tz, day, oh, om), local_to_utc(tz, day, ch, cm)
+        if now < c:
+            return (now < o), (round((o - now).total_seconds() / 60) if now < o else None)
+    return True, None

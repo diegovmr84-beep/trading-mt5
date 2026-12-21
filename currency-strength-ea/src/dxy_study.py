@@ -51,6 +51,8 @@ THEORY = {
     "US500": ("inverso", "dólar forte por juros ou aversão a risco costuma pesar; resultado de empresas pode descolar"),
     "US30": ("inverso fraco", "empresas maiores e mais defensivas: reage menos que o Nasdaq"),
     "JP225": ("direto", "iene fraco (USDJPY alto) ajuda os exportadores japoneses"),
+    "HK50": ("inverso", "o dólar de HK é atrelado ao dólar: dólar forte aperta a liquidez em HK; tecnologia chinesa pesa muito"),
+    "CHINA50": ("inverso fraco", "mercado mais fechado: yuan, estímulos de Pequim e fluxo local mandam mais que o dólar"),
 }
 
 

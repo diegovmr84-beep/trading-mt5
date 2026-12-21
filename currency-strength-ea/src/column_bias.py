@@ -294,7 +294,9 @@ def row_bias(row: dict, cal: dict | None, dxy_ctx: dict | None = None) -> dict:
     sell = sum(v["w"] for v in votes if v["dir"] < 0)
     score = buy - sell
     nogo = None
-    if row.get("news") and row["news"].get("block"):
+    if row.get("market_closed"):
+        nogo = "mercado fechado"
+    elif row.get("news") and row["news"].get("block"):
         nogo = "notícia forte"
     elif sa is not None and sa >= COST_BAD:
         nogo = "custo alto"

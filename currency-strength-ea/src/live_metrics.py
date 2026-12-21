@@ -604,7 +604,7 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
         age = r.get("quote_age_s")
         if age is not None and age - (r.get("feed_delay_s") or 0) >= th["stale_quote_s"]:
             # mercado fechado de propósito (pausa da CME, fim de semana): o aviso de horário já diz isso
-            closed = (clock.get("fx_closed") and r.get("asset_class") != "cripto") or (
+            closed = r.get("market_closed") or (clock.get("fx_closed") and r.get("asset_class") != "cripto") or (
                 cme_pause and r.get("asset_class") in ("índice", "metal", "energia"))
             if not closed:
                 add("serious", s, f"cotação parada há {age/60:.0f} min (sem feed ou mercado fechado).", "clock")

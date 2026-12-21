@@ -165,7 +165,7 @@ def test_fonte_exness_monta_snapshot_com_o_contrato_oficial():
 
 def test_watchlist_padrao_com_indices_dos_eua_e_moedas():
     from src.live_assets import DEFAULT_WATCHLIST
-    assert {"USTEC", "US30", "US500"} <= set(DEFAULT_WATCHLIST) and "JP225" not in DEFAULT_WATCHLIST
+    assert {"USTEC", "US30", "US500", "JP225", "HK50", "CHINA50"} <= set(DEFAULT_WATCHLIST)
     assert {"XAGUSD", "ETHUSD", "EURUSD", "USDJPY", "UKOIL"} <= set(DEFAULT_WATCHLIST)
 
 

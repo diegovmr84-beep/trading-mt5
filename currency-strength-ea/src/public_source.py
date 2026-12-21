@@ -29,7 +29,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from src.live_assets import PROFILES, profile_for
+from src.live_assets import PROFILES, profile_for, session_closed
 
 UTC = timezone.utc
 OKX = "https://www.okx.com"
@@ -62,6 +62,13 @@ FEEDS: dict[str, tuple[str, str]] = {
     # índice do dólar calculado aqui, em tempo real, pela fórmula oficial da ICE com os 6 pares à
     # vista (o DX-Y.NYB da Yahoo chega com ~10 min de atraso). Conferido: ~2 bps do oficial.
     "DXY": ("synth", "DXY"),
+    # Ásia: Nikkei pelo futuro em ienes da CME (quase 24 h, com volume, ~10 min de atraso; o perpétuo
+    # JP225 da OKX é fino demais: ~1 contrato/dia, spread de 70 pontos). China: não há futuro gratuito;
+    # usa o índice à vista do Hang Seng e, para o A50, o ETF 2823.HK na escala do índice (o índice
+    # XIN9 da Yahoo não tem candles intradiários). Os dois só no pregão de HK, com atraso.
+    "JP225": ("yahoo", "NIY=F"),
+    "HK50": ("yahoo", "^HSI"),
+    "CHINA50": ("yahoo", "2823.HK"),
 }
 
 # DXY = 50,14348112 × EURUSD^−0,576 × USDJPY^0,136 × GBPUSD^−0,119 × USDCAD^0,091 × USDSEK^0,042 × USDCHF^0,036
@@ -71,14 +78,14 @@ DXY_PARTS = {"EURUSD": -0.576, "USDJPY": 0.136, "GBPUSD": -0.119, "USDCAD": 0.09
 INDEX_KEYS = ("USTEC", "US500", "US30")
 # índice = ETF × razão. A razão (≈ 41 e ≈ 10) muda devagar (dividendos, taxa do ETF): é
 # recalculada com os fechamentos diários da Yahoo; o número fixo só vale se a Yahoo falhar.
-SCALE_REF = {"USTEC": ("^NDX", "QQQ", 41.07), "US500": ("^GSPC", "SPY", 10.01)}
+SCALE_REF = {"USTEC": ("^NDX", "QQQ", 41.07), "US500": ("^GSPC", "SPY", 10.01), "CHINA50": ("XIN9.FGI", "2823.HK", 901.2)}
 SCALE_REFRESH_S = 6 * 3600
 # histórico longo (2 anos de H1) para o estudo de notícias: futuros da CME na Yahoo
 # (os perpétuos dos ETFs na OKX são de 2026). Atraso não importa para histórico.
 LONG_FEED = {"USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F", "DXY": "DX-Y.NYB"}
 # futuros pela Yahoo chegam com ~10 min de atraso (medido: CME e ICE). O painel mostra
 # "atraso" em vez de "parada" e só avisa quando passa disso.
-FEED_DELAY_S = {"US30": 600, "UKOIL": 600}
+FEED_DELAY_S = {"US30": 600, "UKOIL": 600, "JP225": 600, "HK50": 900, "CHINA50": 900}
 
 # casas decimais, tamanho do contrato (1 lote) na Exness e spread TÍPICO da conta
 # Standard da Exness, em preço. Estimativas: corrija com --spreads se a sua conta
@@ -101,6 +108,9 @@ SPEC: dict[str, tuple[int, float, float]] = {
     "US30": (2, 1.0, 2.5),
     "USDSEK": (5, 100000.0, 0.0020),
     "DXY": (3, 1000.0, 0.020),
+    "JP225": (2, 1.0, 7.0),
+    "HK50": (2, 1.0, 6.0),
+    "CHINA50": (2, 1.0, 6.0),
 }
 
 SOURCE_NOTE = {
@@ -113,6 +123,9 @@ INDEX_NOTE = {
     "US500": "≈ perpétuo do SPY na OKX × razão S&P 500 / SPY (tempo real; o nível pode diferir alguns pontos da Exness)",
     "US30": "futuro mini Dow (YM) da CME via Yahoo: preço do futuro e cotação ATRASADA",
     "DXY": "calculado em tempo real pela fórmula da ICE com 6 pares à vista (Yahoo); termômetro do dólar, referência",
+    "JP225": "futuro do Nikkei em ienes (NIY) da CME via Yahoo: quase 24 h, cotação ATRASADA ~10 min",
+    "HK50": "índice Hang Seng à vista via Yahoo: só no pregão de Hong Kong, cotação ATRASADA (o futuro e o CFD seguem à noite)",
+    "CHINA50": "≈ ETF do FTSE China A50 em Hong Kong (2823.HK) × razão índice/ETF, via Yahoo: só no pregão, cotação ATRASADA (o futuro e o CFD seguem à noite)",
 }
 
 
@@ -318,15 +331,21 @@ class PublicSource:
             return cur[0]
         idx_sym, etf_sym, fallback = ref
         try:
-            closes = []
+            closes, last = [], []
             for sym in (idx_sym, etf_sym):
-                r = self._yahoo(sym, {"interval": "1d", "range": "5d"})
+                r = self._yahoo(sym, {"interval": "1d", "range": "1mo"})
                 q = r["indicators"]["quote"][0]["close"]
                 closes.append({datetime.fromtimestamp(t, UTC).date(): c for t, c in zip(r["timestamp"], q) if c})
+                m = r.get("meta") or {}
+                last.append((m.get("regularMarketPrice"), datetime.fromtimestamp(m.get("regularMarketTime") or 0, UTC).date()))
             common = sorted(set(closes[0]) & set(closes[1]))
-            if not common:
+            if common:
+                val, src = closes[0][common[-1]] / closes[1][common[-1]], f"fechamento de {common[-1]:%d/%m}"
+            elif last[0][0] and last[1][0] and last[0][1] == last[1][1]:
+                # a Yahoo às vezes não traz o diário completo (ex. A50): usa os últimos preços do mesmo dia
+                val, src = last[0][0] / last[1][0], f"último preço de {last[0][1]:%d/%m}"
+            else:
                 raise RuntimeError("sem fechamento comum")
-            val, src = closes[0][common[-1]] / closes[1][common[-1]], f"fechamento de {common[-1]:%d/%m}"
             if not 0.8 * fallback < val < 1.25 * fallback:
                 raise RuntimeError(f"razão estranha {val:.2f}")
         except Exception as exc:  # noqa: BLE001
@@ -342,9 +361,10 @@ class PublicSource:
 
     def _index_df(self, key: str, df: pd.DataFrame) -> pd.DataFrame:
         """Põe o ETF na escala do índice e tira os candles com a CME fechada."""
-        if key not in INDEX_KEYS or df.empty:
+        if (key not in INDEX_KEYS and key not in SCALE_REF) or df.empty:
             return df
-        df = df[cme_open(df.index)]
+        if key in INDEX_KEYS:
+            df = df[cme_open(df.index)]
         r = self.ratio(key)
         if r != 1.0:
             df = df.copy()
@@ -380,7 +400,8 @@ class PublicSource:
                 for tf in ("M1", "M5", "H1"):
                     with self.lock:
                         age = time.monotonic() - self.fetched_at.get((k, tf), 0)
-                    if age >= self._refresh(k, tf):
+                    if age >= self._refresh(k, tf) and not (k in PROFILES and session_closed(PROFILES[k], datetime.now(UTC))[0]
+                                                             and age < 6 * 3600):   # fechado: atualiza só a cada 6 h
                         self._load(k, tf)
             time.sleep(1.0)
 
@@ -475,7 +496,11 @@ class PublicSource:
         if prov == "okx":
             return self._okx_history(sym, "H1", days * 24)
         res = self._yahoo(sym, {"interval": "60m", "range": "2y" if days > 365 else "1y"})
-        return _yahoo_to_df(res, "1h")
+        df = _yahoo_to_df(res, "1h")
+        if symbol in SCALE_REF and not df.empty:
+            df = df.copy()
+            df[["open", "high", "low", "close"]] *= self.ratio(symbol)
+        return df
 
     def event_window(self, symbol: str, t: datetime) -> pd.DataFrame | None:
         """~8 h de M5 até 1 h depois de `t` (só OKX: a Yahoo não guarda M5 antigo). Usado para
@@ -500,6 +525,12 @@ class PublicSource:
             cached = self.cache.get(key)
         if cached is None:
             return _empty_candles()  # carga e atualização rodam em segundo plano (_preload)
+        if tf == "M1" and cached.empty:
+            # alguns índices (ex. A50 na Yahoo) não têm candle de 1 min: usa o de 5 min no lugar
+            with self.lock:
+                m5 = self.cache.get((symbol, "M5"))
+            if m5 is not None and not m5.empty:
+                cached = m5
         return self._with_live_bar(symbol, tf, cached)
 
     def _synth_rates(self, symbol: str, tf: str) -> pd.DataFrame:
@@ -559,7 +590,7 @@ class PublicSource:
         price, t = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
         key = next((k for k, (p, s) in FEEDS.items() if p == "yahoo" and s == sym), None)
         if key and price and t:
-            self._set_tick(key, float(price), datetime.fromtimestamp(int(t), UTC))
+            self._set_tick(key, float(price) * self.ratio(key), datetime.fromtimestamp(int(t), UTC))
             if key in DXY_PARTS and "DXY" in self.keys:
                 self._update_dxy()
 
@@ -592,7 +623,7 @@ class PublicSource:
         self._yahoo_tick(sym, res)
 
     def _run(self) -> None:
-        ysyms = [FEEDS[k][1] for k in self.keys + self.aux if FEEDS[k][0] == "yahoo"]
+        ysyms = [(k, FEEDS[k][1]) for k in self.keys + self.aux if FEEDS[k][0] == "yahoo"]
         i, next_okx = 0, 0.0
         while not self._stop.is_set():
             t0 = time.monotonic()
@@ -602,8 +633,9 @@ class PublicSource:
                 except Exception as exc:
                     self.errors.append(f"{datetime.now(UTC):%H:%M:%S} OKX: {exc}")
                 next_okx = t0 + self.tick_every_s
-            if ysyms and time.monotonic() >= self._yahoo_next and not (self._loader and self._loader.is_alive()):
-                sym = ysyms[i % len(ysyms)]  # um par por vez: cada um atualiza a cada ~3 s × nº de pares
+            live = [y for k, y in ysyms if not session_closed(profile_for(k), datetime.now(UTC))[0]]   # índice fechado: não gasta consulta
+            if live and time.monotonic() >= self._yahoo_next and not (self._loader and self._loader.is_alive()):
+                sym = live[i % len(live)]  # um par por vez: cada um atualiza a cada ~3 s × nº de pares
                 i += 1
                 try:
                     self._poll_yahoo(sym)

@@ -259,3 +259,28 @@ def test_cotacao_parada_na_pausa_da_cme_nao_vira_alerta():
     al = lm.build_alerts(rows, clk)
     stale = [a["symbol"] for a in al if "cotação parada" in a["text"]]
     assert stale == ["EURUSD"]
+
+
+# --- índices da Ásia ---------------------------------------------------------------------------
+def test_indices_da_asia_na_lista_com_fonte_e_moeda_do_ponto():
+    from src.live_assets import usd_per_quote
+    from src.live_engine import session_closed
+    assert {"JP225", "HK50", "CHINA50"} <= set(DEFAULT_WATCHLIST)
+    assert ps.FEEDS["JP225"] == ("yahoo", "NIY=F") and ps.FEEDS["HK50"][1] == "^HSI" and ps.FEEDS["CHINA50"][1] == "2823.HK" and ps.SCALE_REF["CHINA50"][0] == "XIN9.FGI"
+    assert usd_per_quote("JP225", 61000, {"USDJPY": 152.0}) == pytest.approx(1 / 152)
+    assert usd_per_quote("JP225m", 61000) == pytest.approx(1 / 150)          # sem USDJPY ao vivo: reserva
+    assert usd_per_quote("HK50", 22000) == pytest.approx(1 / 7.8)
+    assert usd_per_quote("CHINA50", 12700) == 1.0 and usd_per_quote("USDJPY", 150) == pytest.approx(1 / 150)
+    hk = profile_for("HK50")
+    # segunda 03:00 UTC = 11:00 em HK: aberto; 10:00 UTC = 18:00: fechado até terça 09:30 (01:30 UTC)
+    assert session_closed(hk, datetime(2026, 12, 21, 3, 0, tzinfo=UTC)) == (False, None)
+    assert session_closed(hk, datetime(2026, 12, 21, 10, 0, tzinfo=UTC)) == (True, 15 * 60 + 30)
+    # sábado: abre segunda
+    assert session_closed(profile_for("CHINA50"), datetime(2026, 12, 26, 12, 0, tzinfo=UTC))[0] is True
+    assert session_closed(profile_for("JP225"), datetime(2026, 12, 21, 10, 0, tzinfo=UTC)) == (False, None)
+
+
+def test_indice_fechado_nao_alerta_e_nao_opera():
+    row = {"symbol": "HK50", "key": "HK50", "asset_class": "índice", "quote_age_s": 30000, "market_closed": True, "spread_stop": 0.4}
+    assert not [a for a in lm.build_alerts([row], CLK) if "parada" in a["text"]]
+    assert cb.row_bias(row, _cal(0.03))["nogo"] == "mercado fechado"

@@ -101,7 +101,7 @@ pytest tests/ -v
 ## Dashboard ao vivo para scalping (`scripts/live_dashboard.py`)
 
 Painel pessoal, local, atualizado a cada ~2 s, para scalps curtos em **ouro, prata, Brent, BTC, ETH,
-EURUSD, GBPUSD, USDJPY e os índices USTEC, US500 e US30**, com o **DXY** (índice do dólar) como
+EURUSD, GBPUSD, USDJPY, os índices USTEC, US500 e US30 e os da Ásia JP225, HK50 e CHINA50**, com o **DXY** (índice do dólar) como
 termômetro. AUDUSD, USDCAD e USDCHF saíram da lista padrão (spread alto para scalp na conta
 Standard); continuam disponíveis com `--assets`. Não dá ordem de compra/venda: a coluna "Viés"
 resume o que as outras colunas mostram, cada uma pesada pelo quanto acertou no histórico recente
@@ -242,6 +242,15 @@ entre os dias 1 e 7 vira "provável payroll"). A partir daí, cada CPI, payroll,
 painel aberto entra com a agenda oficial e medição em M5. O ForexFactory não informa o valor
 divulgado, então o estudo mede o tamanho e o comportamento da reação, não a direção pela surpresa.
 `--no-calendar` desliga tudo isso.
+
+**Índices da Ásia na fonte pública.** JP225 = futuro do Nikkei em ienes da CME (NIY, via Yahoo):
+quase 24 h, com volume, ~10 min de atraso (o perpétuo JP225 da OKX existe, mas negocia ~1 contrato
+por dia, com spread de 70 pontos). Não há futuro gratuito da China: HK50 = índice Hang Seng à vista
+e CHINA50 = ETF do FTSE China A50 em Hong Kong (2823.HK) na escala do índice (o índice XIN9 da Yahoo
+não tem candles intradiários). Os dois só cotam no pregão de Hong Kong, com atraso; fora dele a
+linha mostra "fechado · abre em X" e não dá viés. O futuro e o CFD da corretora seguem à noite: para
+eles, use o MT5. O valor do ponto do JP225 é convertido de iene pelo USDJPY ao vivo e o do HK50 de
+dólar de HK; os spreads (7, 6 e 6 pontos) são estimativas, corrija com `--spreads`.
 
 **O que o histórico mostrou sobre as colunas** (30 dias, 10 ativos, trade 1:1): nenhuma coluna
 sozinha passou de ~2 pontos acima de 50%. Os efeitos mais estáveis: cruzamento recente do VWAP

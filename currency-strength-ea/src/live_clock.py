@@ -151,6 +151,7 @@ class Event:
 
 
 INDICES = ("USTEC", "US30", "US500")
+ASIA_IDX = ("JP225", "HK50", "CHINA50")
 ENERGY = ("USOIL", "UKOIL")
 METALS = ("XAUUSD", "XAGUSD")
 CRYPTO = ("BTCUSD", "ETHUSD")
@@ -158,7 +159,10 @@ FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "DXY")
 FX_EU = ("EURUSD", "GBPUSD", "USDCHF", "DXY")
 
 EVENTS: list[Event] = [
-    Event("cn_open", "Abertura Xangai/Hong Kong", "SHA", (9, 30), "ações da China abrem; ouro e prata de Xangai ganham volume", METALS + ("USDJPY", "AUDUSD", "BTCUSD")),
+    Event("cn_open", "Abertura Xangai/Hong Kong", "SHA", (9, 30), "ações da China abrem; ouro e prata de Xangai ganham volume", METALS + ("USDJPY", "AUDUSD", "BTCUSD") + ASIA_IDX),
+    Event("cn_lunch", "Almoço China/HK", "SHA", (11, 30), "A50 para 11:30–13:00, Hong Kong 12:00–13:00: liquidez some", ("HK50", "CHINA50")),
+    Event("cn_close", "Fechamento Xangai", "SHA", (15, 0), "fim do pregão da China (A50); Hong Kong vai até 16:00", ("CHINA50", "HK50")),
+    Event("hk_close", "Fechamento Hong Kong", "SHA", (16, 0), "fim do pregão de Hong Kong", ("HK50",)),
     Event("cn_fix", "Fixing do yuan (PBoC)", "SHA", (9, 15), "banco central da China fixa a referência do yuan; sinaliza apetite por risco na Ásia", ("USDJPY", "AUDUSD", "DXY") + METALS),
     Event("jp_open", "Abertura Tóquio", "TKY", (9, 0), "Nikkei à vista abre; iene e AUD ganham liquidez", ("JP225", "USDJPY", "AUDUSD")),
     Event("tokyo_fix", "Fix de Tóquio 09:55", "TKY", (9, 55), "fix dos bancos japoneses; fluxo de importadores no USDJPY", ("USDJPY",)),
@@ -270,7 +274,7 @@ def upcoming_events(now: datetime, assets: list[str] | None = None, horizon_hour
 # horário do M5, ~30 dias) dos ativos do painel que mais negociam naquela sessão.
 SESSION_ASSETS = {
     "forex": ("EURUSD", "GBPUSD", "USDJPY", "DXY", "AUDUSD", "USDCAD", "USDCHF"),
-    "china": ("XAUUSD", "XAGUSD", "USDJPY", "AUDUSD", "BTCUSD"),
+    "china": ("HK50", "CHINA50", "XAUUSD", "XAGUSD", "USDJPY", "AUDUSD"),
     "tokyo": ("USDJPY", "JP225", "XAUUSD", "AUDUSD"),
     "london": ("EURUSD", "GBPUSD", "DXY", "XAUUSD", "XAGUSD", "UKOIL"),
     "ny_cash": ("USTEC", "US500", "US30", "BTCUSD", "ETHUSD", "XAUUSD"),
@@ -285,7 +289,7 @@ def _hour_score(profiles: dict[str, list], keys) -> tuple[list[float | None], li
     for k in keys:
         p = profiles.get(k)
         vals = [v for v in (p or []) if v]
-        if not p or len(vals) < 12:
+        if not p or len(vals) < 4:          # índices da Ásia só têm as horas do pregão
             continue
         med = sorted(vals)[len(vals) // 2]
         cols.append([(v / med) if v else None for v in p])

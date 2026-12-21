@@ -28,7 +28,7 @@ from src import live_clock as clock
 from src import live_metrics as lm
 from src import live_study as study
 from src import surprise_study as surp
-from src.live_assets import profile_for, usd_per_quote
+from src.live_assets import profile_for, session_closed, usd_per_quote
 
 UTC = timezone.utc
 CALIB_EVERY_S = 900      # recalibra o viés das colunas a cada 15 min
@@ -396,10 +396,11 @@ class Engine:
 
         spark = m1_24["close"].resample("10min").last().dropna() if not m1_24.empty else pd.Series(dtype=float)
         age = (now - t["time_utc"]).total_seconds() if t.get("time_utc") else None
+        closed, opens_in = session_closed(prof, now)
 
         row.update({
             "price": price, "bid": bid, "ask": ask, "digits": info["digits"], "pip": pip, "unit": unit,
-            "quote_age_s": age,
+            "quote_age_s": age, "market_closed": closed, "opens_in_min": opens_in,
             "feed_delay_s": getattr(self.src, "feed_delay", lambda _s: 0)(s),
             "change_24h": ch24,
             "change_day": lm.pct_change(price, kl["day_open"]),
@@ -421,7 +422,7 @@ class Engine:
             "spark": [float(v) for v in spark.to_numpy()],
             "spark_start_utc": spark.index[0] if len(spark) else None,
             "lot": {**{k: info[k] for k in ("tick_size", "tick_value", "volume_min", "volume_step", "volume_max", "contract_size")},
-                    "tick_value": info["tick_value"] * (usd_per_quote(s, price) if info.get("tick_value_in_quote") else 1.0)},
+                    "tick_value": info["tick_value"] * (usd_per_quote(s, price, self._fx()) if info.get("tick_value_in_quote") else 1.0)},
         })
         # --- estudos: acerto histórico na situação atual e força do dia
         p15 = lm.price_at_or_before(m1, now - timedelta(minutes=15))
@@ -473,6 +474,12 @@ class Engine:
             if c["rvol"] is not None:
                 row.update({"rvol": c["rvol"], "rvol_kind": "real", "vol_15m_usd": c["vol_15m_usd"]})
         return row
+
+    def _fx(self) -> dict:
+        """Câmbio ao vivo para converter o valor do ponto de índices em iene (JP225)."""
+        s = self.symbols.get("USDJPY")
+        t = self.src.tick(s) if s else None
+        return {"USDJPY": (t["bid"] + t["ask"]) / 2} if t else {}
 
     def stamp_alerts(self, alerts: list[dict], now: datetime) -> list[dict]:
         """Marca quando cada alerta apareceu. Os alertas são refeitos a cada atualização: só
