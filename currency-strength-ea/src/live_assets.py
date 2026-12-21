@@ -59,12 +59,17 @@ PROFILES: dict[str, AssetProfile] = {p.key: p for p in [
     AssetProfile("USDJPY", "Dólar / Iene", "moeda", FX_DAY, TKY_CASH, True, 15, api=True),
     AssetProfile("AUDUSD", "Dólar australiano", "moeda", FX_DAY, TKY_CASH, True, 15, api=True),
     AssetProfile("USDCAD", "Dólar / Canadense", "moeda", FX_DAY, ("NY", (8, 0), (12, 0)), True, 15, api=True),
+    # índice do dólar: referência de força do dólar (dia FX; ~58% do peso é o euro, por isso a faixa de Londres)
+    AssetProfile("DXY", "Índice do dólar", "índice dólar", FX_DAY, LON_CASH, True, 15, api=False),
 ]}
 
 FX_MAJORS = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF")
+# pares no painel: AUDUSD, USDCAD e USDCHF saíram (spread alto para scalping na conta Standard);
+# o DXY entra como termômetro do dólar. Os três continuam disponíveis com --assets.
+FX_PANEL = ("EURUSD", "GBPUSD", "USDJPY")
 
 # Padrão. Índices dos EUA: fonte pública (aproximados) ou MT5; a Trader API da Exness não os tem.
-DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", *FX_MAJORS, "USTEC", "US500", "US30"]
+DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "UKOIL", "BTCUSD", "ETHUSD", *FX_PANEL, "DXY", "USTEC", "US500", "US30"]
 
 # Nomes alternativos usados por corretoras para o mesmo ativo.
 ALIASES = {
@@ -78,6 +83,7 @@ ALIASES = {
     "XAGUSD": ["XAGUSD", "SILVER"],
     "BTCUSD": ["BTCUSD"],
     "ETHUSD": ["ETHUSD"],
+    "DXY": ["DXY", "USDX", "USDINDEX", "DX"],
 }
 
 SUFFIXES = ["", "m", "c", "z", ".r", ".a", "_i"]

@@ -20,6 +20,8 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
+from src import column_bias as cb
+from src import dxy_study
 from src import econ_calendar as ec
 from src import forward_check
 from src import live_clock as clock
@@ -29,6 +31,8 @@ from src import surprise_study as surp
 from src.live_assets import profile_for, usd_per_quote
 
 UTC = timezone.utc
+CALIB_EVERY_S = 900      # recalibra o viés das colunas a cada 15 min
+FLIP_ALERT_S = 600       # aviso de viés que virou fica 10 min
 
 
 def jsonable(obj):
@@ -99,6 +103,12 @@ class Engine:
         # stop (= alvo) em ATRs do M5 escolhido no painel: muda a coluna de acerto, custo e alertas
         k = (store.meta_get("stop_k") if store is not None else None) or "1"
         self.stop_k = int(k) if k in ("1", "2", "3") else 1
+        self._calib: dict = {}                # {k: {ativo: {sinal: taxa}}} recalibrado a cada CALIB_EVERY_S
+        self._calib_at: float | None = None
+        self._calib_n = 0
+        self._dxy_rel: dict = {}
+        self._bias_prev: dict[str, dict] = {}
+        self._flips: dict[str, dict] = {}     # viés que virou (aviso de saída), fica 10 min
         self._past: list[dict] = []           # notícias dos últimos 7 dias, para lançar o valor divulgado
         self._surprise: dict = {}
         self._info = {s: source.symbol_info(s) for _, s in self.watch}
@@ -127,8 +137,86 @@ class Engine:
             self._corr = study.correlations(closes, now)
         except Exception:
             self._corr = {"keys": [], "matrix": []}
+        try:
+            self._dxy_rel = dxy_study.relations(closes, now)
+        except Exception as exc:  # noqa: BLE001
+            self._dxy_rel = {}
+            self.study_errors = (self.study_errors + [f"DXY: {type(exc).__name__}: {exc}"])[-5:]
+        loaded = sum(1 for v in self._slow.values() if not v["m5"].empty)
+        if (self._calib_at is None or time.monotonic() - self._calib_at >= CALIB_EVERY_S or not self._calib
+                or loaded > self._calib_n):     # chegou histórico de mais ativos: recalibra na hora
+            self._calibrate(now)
         self._studies_tick(now)
         self._slow_at = time.monotonic()
+
+    def _calibrate(self, now: datetime) -> None:
+        """Mede, em cada ativo, quanto seguir cada sinal das colunas acertou (trade 1:1, por stop)."""
+        try:
+            dxy_s = next((s for k, s in self.watch if k == dxy_study.DXY_KEY), None)
+            dxy_dir = None
+            if dxy_s and dxy_s in self._slow:
+                m5d = self._slow[dxy_s]["m5"]
+                dxy_dir = cb.dxy_direction(m5d[m5d.index + pd.Timedelta(minutes=5) <= now], profile_for("DXY").anchor)
+            per_k: dict[int, dict] = {k: {} for k in study.STOP_KS}
+            for key, s in self.watch:
+                sl = self._slow.get(s)
+                if not sl or sl["m5"].empty:
+                    continue
+                m5 = sl["m5"][sl["m5"].index + pd.Timedelta(minutes=5) <= now]
+                r = (self._dxy_rel.get(key) or {}).get("r")
+                feats = cb.features(m5, profile_for(key).anchor, dxy_dir if key != dxy_study.DXY_KEY else None, r)
+                for k in study.STOP_KS:
+                    per_k[k][key] = cb._follow_stats((sl.get("study") or {}).get(k), feats)
+            got = {k: cb.calibrate(v) for k, v in per_k.items() if v}
+            if got:
+                self._calib = got
+                self._calib_n = len(per_k[study.STOP_KS[0]])
+            self._calib_at = time.monotonic()
+        except Exception as exc:  # noqa: BLE001
+            self._calib_at = time.monotonic()
+            self.study_errors = (self.study_errors + [f"calibração: {type(exc).__name__}: {exc}"])[-5:]
+
+    def calibration_view(self) -> dict:
+        """Tabela "quanto cada sinal acertou" do stop escolhido: por sinal, a média de todos e cada ativo."""
+        c = self._calib.get(self.stop_k) or {}
+        if not c:
+            return {}
+        out = {"pool": {f: {"p": v["p"], "p_raw": v["p_raw"], "n_eff": v["n_eff"]} for f, v in c["_pool"].items()},
+               "assets": {a: {f: round(v["p"], 4) for f, v in fs.items()} for a, fs in c.items() if a != "_pool"},
+               "labels": cb.FEATURE_TXT}
+        return out
+
+    def _bias(self, rows: list[dict], now: datetime) -> dict | None:
+        """Viés por coluna em cada linha, estado do DXY e viradas de viés (aviso de saída)."""
+        dxy_view = None
+        try:
+            dxy_view = dxy_study.view(rows, self._dxy_rel)
+        except Exception as exc:  # noqa: BLE001
+            self.study_errors = (self.study_errors + [f"DXY: {type(exc).__name__}: {exc}"])[-5:]
+        ctx = None
+        if dxy_view:
+            ctx = {"dir": dxy_view["state"]["dir"], "corr": {a["key"]: a["r"] for a in dxy_view["assets"]}}
+        cal = self._calib.get(self.stop_k) or {}
+        for r in rows:
+            if "error" in r:
+                continue
+            try:
+                b = cb.row_bias(r, cal.get(r["key"]), ctx)
+            except Exception as exc:  # noqa: BLE001
+                self.study_errors = (self.study_errors + [f"viés {r['key']}: {type(exc).__name__}: {exc}"])[-5:]
+                continue
+            r["bias"] = b
+            prev = self._bias_prev.get(r["key"])
+            if prev and prev["dir"] and prev["strong"] and b["dir"] != prev["dir"]:
+                self._flips[r["key"]] = {"from": prev["label"], "to": b["label"], "at": now, "price": r.get("price"),
+                                         "symbol": r["symbol"], "why": b["nogo"]}
+            if b["strong"] or b["dir"] == 0 or (prev and b["dir"] != prev["dir"]):
+                self._bias_prev[r["key"]] = {"dir": b["dir"], "strong": b["strong"], "label": b["label"]}
+            fl = self._flips.get(r["key"])
+            if fl and b["strong"] and b["dir"] != 0 and fl["to"] != b["label"]:
+                self._flips.pop(r["key"], None)     # já firmou num novo viés forte: o aviso antigo sai
+        self._flips = {k: v for k, v in self._flips.items() if (now - v["at"]).total_seconds() < FLIP_ALERT_S}
+        return dxy_view
 
     def _studies_tick(self, now: datetime) -> None:
         """Mede notícias que já passaram, detecta dias de dado no histórico e confere vereditos."""
@@ -345,6 +433,7 @@ class Engine:
         for k in study.STOP_KS:
             h = study.hit_rate(bases.get(k), st_side, st_mom, st_bucket, need_by_k[k])
             hit_by_k[k] = {**h, "k": k} if h else None
+        row["mom15"] = st_mom
         row.update({"stop_k": k_sel, "hit": hit_by_k[k_sel], "hit_by_k": hit_by_k, "need_by_k": need_by_k,
                     "stop_dist": None if not atr_m5 else k_sel * atr_m5,
                     "stop_pips": None if not atr_m5 else k_sel * atr_m5 / pip,
@@ -435,7 +524,13 @@ class Engine:
                 rows.append(self._row(key, s, now, views))
             except Exception as exc:  # um ativo com problema não derruba a tela
                 rows.append({"key": key, "symbol": s, "error": f"{type(exc).__name__}: {exc}"})
+        dxy_view = self._bias(rows, now)
         clk = clock.clock_snapshot(now, [k for k, _ in self.watch])
+        try:
+            clk["bands"] = clock.vol_bands(clk["sessions"], {r["key"]: r.get("hourly_profile") for r in rows if "error" not in r}, now)
+        except Exception as exc:  # noqa: BLE001
+            clk["bands"] = {}
+            self.study_errors = (self.study_errors + [f"faixas: {type(exc).__name__}: {exc}"])[-5:]
         live_cal = self.calendar is not None and self.calendar.has_live_week(now)
         if live_cal:
             # com agenda real, saem os horários genéricos ("dados EUA 08:30", "FOMC às quartas")
@@ -458,7 +553,8 @@ class Engine:
                 hmr_view.append({**p, "start_utc": w[0], "end_utc": w[1], "active": w[0] <= now < w[1]})
         hmr_view.sort(key=lambda p: p["start_utc"])
         alerts = lm.build_alerts([r for r in rows if "error" not in r], clk, self.thresholds,
-                                 account if account and "day" in account else None, hmr, now, news=views, stop_k=self.stop_k)
+                                 account if account and "day" in account else None, hmr, now, news=views, stop_k=self.stop_k,
+                                 dxy=dxy_view, flips=list(self._flips.items()))
         alerts = self.stamp_alerts(alerts, now)
         return jsonable({
             "generated_utc": now,
@@ -473,7 +569,9 @@ class Engine:
             "account": account,
             "hmr": hmr_view[:10],
             "alerts": alerts,
+            "dxy": dxy_view,
             "studies": {"correlation": self._corr, "relations": study.top_relations(self._corr),
+                        "calibration": self.calibration_view(),
                         "news": self.news.view() if self.news is not None else None,
                         "surprise": surp.view(self._surprise, [k for k, _ in self.watch]),
                         "forward": self._forward, "errors": self.study_errors},

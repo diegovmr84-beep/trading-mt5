@@ -11,7 +11,8 @@ Regras implementadas à mão (mesma escolha de `src/market_hours.py`: sem
   02:00 local (06:00 UTC).
 - Reino Unido: último domingo de março 01:00 UTC até último domingo de
   outubro 01:00 UTC.
-- Japão: UTC+9, sem horário de verão. Brasil: UTC-3, sem horário de verão.
+- Japão: UTC+9, China (Xangai/Hong Kong): UTC+8; nenhum dos dois tem horário
+  de verão. Brasil: UTC-3, sem horário de verão.
 
 Os horários são convenções de mercado amplamente divulgadas (aberturas,
 fixings, liquidações, estoques de petróleo), não dados de mercado. Ficam
@@ -65,6 +66,8 @@ def utc_offset_hours(tz: str, dt_utc: datetime) -> int:
         return 1 if uk_dst(dt_utc) else 0
     if tz == "TKY":
         return 9
+    if tz == "SHA":
+        return 8
     if tz == "BRT":
         return -3
     if tz == "UTC":
@@ -126,6 +129,9 @@ class Session:
 
 
 SESSIONS: list[Session] = [
+    # Forex: 24 h de domingo 17:00 a sexta 17:00 de NY (tratado à parte em session_status)
+    Session("forex", "Forex (24 h)", "NY", (17, 0), (17, 0), weekdays=(6,), note="moedas e DXY: do domingo 17:00 à sexta 17:00 de NY, sem pausa"),
+    Session("china", "China (Xangai/HK)", "SHA", (9, 30), (16, 0), note="Xangai 09:30–15:00 e Hong Kong até 16:00 (almoço 11:30–13:00); ouro e prata de Xangai, iene"),
     Session("tokyo", "Tóquio (ações)", "TKY", (9, 0), (15, 30), note="iene e dólar australiano; Nikkei à vista"),
     Session("london", "Londres", "LON", (8, 0), (16, 30), note="moedas europeias, metais (LBMA), Brent"),
     Session("ny_cash", "NY à vista", "NY", (9, 30), (16, 0), note="ações dos EUA; sobreposição com Londres até 16:30 de Londres"),
@@ -148,10 +154,12 @@ INDICES = ("USTEC", "US30", "US500")
 ENERGY = ("USOIL", "UKOIL")
 METALS = ("XAUUSD", "XAGUSD")
 CRYPTO = ("BTCUSD", "ETHUSD")
-FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF")
-FX_EU = ("EURUSD", "GBPUSD", "USDCHF")
+FX = ("EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "DXY")
+FX_EU = ("EURUSD", "GBPUSD", "USDCHF", "DXY")
 
 EVENTS: list[Event] = [
+    Event("cn_open", "Abertura Xangai/Hong Kong", "SHA", (9, 30), "ações da China abrem; ouro e prata de Xangai ganham volume", METALS + ("USDJPY", "AUDUSD", "BTCUSD")),
+    Event("cn_fix", "Fixing do yuan (PBoC)", "SHA", (9, 15), "banco central da China fixa a referência do yuan; sinaliza apetite por risco na Ásia", ("USDJPY", "AUDUSD", "DXY") + METALS),
     Event("jp_open", "Abertura Tóquio", "TKY", (9, 0), "Nikkei à vista abre; iene e AUD ganham liquidez", ("JP225", "USDJPY", "AUDUSD")),
     Event("tokyo_fix", "Fix de Tóquio 09:55", "TKY", (9, 55), "fix dos bancos japoneses; fluxo de importadores no USDJPY", ("USDJPY",)),
     Event("jp_close", "Fechamento Tóquio", "TKY", (15, 30), "fim do pregão à vista", ("JP225",)),
@@ -188,10 +196,29 @@ def _session_window(s: Session, day: date) -> tuple[datetime, datetime]:
     return o, local_to_utc(s.tz, close_day, *s.close_hm)
 
 
+def _forex_window(now: datetime) -> tuple[datetime, datetime]:
+    """Semana do forex que contém `now` (ou a próxima, se fechado): domingo 17:00 a sexta 17:00 de NY."""
+    ny = local_now("NY", now).date()
+    sunday = ny - timedelta(days=(ny.weekday() + 1) % 7)
+    o = local_to_utc("NY", sunday, 17, 0)
+    c = local_to_utc("NY", sunday + timedelta(days=5), 17, 0)
+    if now >= c:
+        o = local_to_utc("NY", sunday + timedelta(days=7), 17, 0)
+        c = local_to_utc("NY", sunday + timedelta(days=12), 17, 0)
+    return o, c
+
+
 def session_status(now: datetime) -> list[dict]:
     out = []
     for s in SESSIONS:
         state, minutes, win = None, None, None
+        if s.key == "forex":
+            o, c = _forex_window(now)
+            state = "open" if o <= now < c else "closed"
+            minutes, win = ((c if state == "open" else o) - now).total_seconds() / 60, (o, c)
+            out.append({"key": s.key, "label": s.label, "note": s.note, "state": state, "minutes_to_change": round(minutes),
+                        "window_utc": [w.strftime("%Y-%m-%dT%H:%M:%SZ") for w in win], "local_time": local_now("NY", now).strftime("%H:%M")})
+            continue
         local_day = local_now(s.tz, now).date()
         for d in range(-2, 9):
             day = local_day + timedelta(days=d)
@@ -237,6 +264,78 @@ def upcoming_events(now: datetime, assets: list[str] | None = None, horizon_hour
                 })
     rows.sort(key=lambda r: r["minutes_from_now"])
     return rows
+
+
+# Faixa de maior volatilidade de cada mercado: medida no "movimento típico por hora" (perfil
+# horário do M5, ~30 dias) dos ativos do painel que mais negociam naquela sessão.
+SESSION_ASSETS = {
+    "forex": ("EURUSD", "GBPUSD", "USDJPY", "DXY", "AUDUSD", "USDCAD", "USDCHF"),
+    "china": ("XAUUSD", "XAGUSD", "USDJPY", "AUDUSD", "BTCUSD"),
+    "tokyo": ("USDJPY", "JP225", "XAUUSD", "AUDUSD"),
+    "london": ("EURUSD", "GBPUSD", "DXY", "XAUUSD", "XAGUSD", "UKOIL"),
+    "ny_cash": ("USTEC", "US500", "US30", "BTCUSD", "ETHUSD", "XAUUSD"),
+}
+BAND_FRAC = 0.85   # horas com pelo menos 85% do pico entram na faixa
+
+
+def _hour_score(profiles: dict[str, list], keys) -> tuple[list[float | None], list[str]]:
+    """Média, entre os ativos, do movimento típico de cada hora UTC ÷ a mediana do próprio ativo
+    (1 = hora normal; 2 = o dobro do normal)."""
+    used, cols = [], []
+    for k in keys:
+        p = profiles.get(k)
+        vals = [v for v in (p or []) if v]
+        if not p or len(vals) < 12:
+            continue
+        med = sorted(vals)[len(vals) // 2]
+        cols.append([(v / med) if v else None for v in p])
+        used.append(k)
+    if not cols:
+        return [None] * 24, []
+    score = []
+    for h in range(24):
+        xs = [c[h] for c in cols if c[h] is not None]
+        score.append(sum(xs) / len(xs) if xs else None)
+    return score, used
+
+
+def vol_bands(sessions: list[dict], profiles: dict[str, list], now: datetime) -> dict[str, dict]:
+    """Para cada sessão com janela: a faixa contínua de horas (dentro da janela, ou nas próximas
+    ~24 h para o forex) em que os ativos daquele mercado mais se movem."""
+    out = {}
+    t_lo, t_hi = now - timedelta(hours=2), now + timedelta(hours=22)
+    for s in sessions:
+        keys = SESSION_ASSETS.get(s["key"])
+        if not keys or not s.get("window_utc"):
+            continue
+        score, used = _hour_score(profiles, keys)
+        if not used:
+            continue
+        o = datetime.strptime(s["window_utc"][0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        c = datetime.strptime(s["window_utc"][1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        lo, hi = max(o, t_lo) if s["key"] == "forex" else o, min(c, t_hi) if s["key"] == "forex" else c
+        slots = []
+        t = lo.replace(minute=0, second=0, microsecond=0)
+        while t < hi:
+            if t + timedelta(hours=1) > lo and score[t.hour] is not None:
+                slots.append((t, score[t.hour]))
+            t += timedelta(hours=1)
+        if not slots:
+            continue
+        i_pk = max(range(len(slots)), key=lambda i: slots[i][1])
+        pk = slots[i_pk][1]
+        a = b = i_pk
+        while a > 0 and slots[a - 1][1] >= BAND_FRAC * pk and slots[a - 1][0] == slots[a][0] - timedelta(hours=1):
+            a -= 1
+        while b < len(slots) - 1 and slots[b + 1][1] >= BAND_FRAC * pk and slots[b + 1][0] == slots[b][0] + timedelta(hours=1):
+            b += 1
+        start, end = max(slots[a][0], lo), min(slots[b][0] + timedelta(hours=1), hi)
+        mean_in = sum(x for _, x in slots[a:b + 1]) / (b - a + 1)
+        out[s["key"]] = {"band_utc": [start.strftime("%Y-%m-%dT%H:%M:%SZ"), end.strftime("%Y-%m-%dT%H:%M:%SZ")],
+                         "peak_hour_utc": slots[i_pk][0].hour, "ratio": round(mean_in, 2), "assets": used,
+                         "active": start <= now < end, "minutes_to_start": round((start - now).total_seconds() / 60),
+                         "hours": [{"utc_hour": tt.hour, "x": round(v, 2)} for tt, v in slots]}
+    return out
 
 
 def clock_snapshot(now: datetime, assets: list[str] | None = None) -> dict:

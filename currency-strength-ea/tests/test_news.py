@@ -35,7 +35,7 @@ def test_classifica_titulos():
     assert ec.classify("Crude Oil Inventories") == "petroleo"
     assert ec.affected_assets("USD", "cpi") == ec.ALL_ASSETS
     assert ec.affected_assets("USD", "petroleo") == ec.OIL_ASSETS
-    assert ec.affected_assets("JPY", "cpi") == ("USDJPY",)
+    assert ec.affected_assets("JPY", "cpi") == ("USDJPY", "DXY")
 
 
 def test_fomc_oficial_com_horario_de_verao():

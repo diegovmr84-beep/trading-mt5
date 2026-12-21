@@ -134,13 +134,14 @@ def test_forca_das_moedas_sinal_pela_convencao_base_cotada():
     assert s["CHF"]["strength"] is None
 
 
-def test_alertas_nao_sugerem_compra_ou_venda():
+def test_alertas_de_coluna_isolada_viram_viés_e_nao_repetem_a_tabela():
+    # volume, exaustão, VWAP e fluxo já aparecem com cor na tabela: sozinhos não geram alerta
     rows = [{"symbol": "EURUSD", "rvol": 2.5, "exhaustion_pct": 95, "change_24h": 1.2, "vwap_flip_min": 3, "vwap_side": 1,
              "spread_atr": 0.3, "flow_imbalance": -0.5, "flow_n": 100, "flow_mode": "proxy"}]
     clock = {"fx_closed": False, "rollover": False, "events": [{"label": "Abertura NYSE", "note": "x", "minutes_from_now": 5}]}
     al = lm.build_alerts(rows, clock)
     kinds = {a["kind"] for a in al}
-    assert {"volume", "exhaustion", "polarity", "cost", "flow", "clock"} <= kinds
+    assert {"cost", "clock"} <= kinds and not ({"volume", "exhaustion", "polarity", "level"} & kinds)
     text = " ".join(a["text"].lower() for a in al)
     assert "compre" not in text and "venda agora" not in text
     assert al[0]["level"] == "serious"  # ordenado por gravidade

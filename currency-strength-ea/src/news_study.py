@@ -37,7 +37,7 @@ from src import live_clock as clock
 from src import econ_calendar as ec
 
 UTC = timezone.utc
-USD_PROBES = ("EURUSD", "USDJPY", "GBPUSD", "USDCHF", "AUDUSD", "XAUUSD")
+USD_PROBES = ("EURUSD", "USDJPY", "GBPUSD", "USDCHF", "AUDUSD", "XAUUSD", "DXY")
 DETECT_RATIO = {"M5": 3.0, "H1": 1.8}
 MIN_PROBES = 3
 STOP_KS = (1, 2, 3)

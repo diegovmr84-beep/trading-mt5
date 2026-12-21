@@ -33,16 +33,17 @@ FED_REFRESH_S = 24 * 3600
 COUNTRY_PT = {"USD": "EUA", "EUR": "Zona do Euro", "GBP": "Reino Unido", "JPY": "Japão", "AUD": "Austrália",
               "NZD": "Nova Zelândia", "CAD": "Canadá", "CHF": "Suíça", "CNY": "China", "ALL": "Global"}
 ALL_ASSETS = ("XAUUSD", "XAGUSD", "UKOIL", "USOIL", "BTCUSD", "ETHUSD",
-              "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "USTEC", "US500", "US30", "JP225")
+              "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "DXY", "USTEC", "US500", "US30", "JP225")
 DIRECT = {
     "USD": ALL_ASSETS,
-    "EUR": ("EURUSD", "USDCHF"),
-    "GBP": ("GBPUSD",),
-    "JPY": ("USDJPY",),
+    # o DXY é uma cesta: euro 57,6%, iene 13,6%, libra 11,9%, dólar canadense 9,1%, coroa sueca 4,2%, franco 3,6%
+    "EUR": ("EURUSD", "USDCHF", "DXY"),
+    "GBP": ("GBPUSD", "DXY"),
+    "JPY": ("USDJPY", "DXY"),
     "AUD": ("AUDUSD",),
     "NZD": ("AUDUSD",),
-    "CAD": ("USDCAD",),
-    "CHF": ("USDCHF",),
+    "CAD": ("USDCAD", "DXY"),
+    "CHF": ("USDCHF", "DXY"),
     "CNY": ("AUDUSD", "XAUUSD", "XAGUSD", "UKOIL", "USOIL"),
 }
 OIL_ASSETS = ("UKOIL", "USOIL", "USDCAD")

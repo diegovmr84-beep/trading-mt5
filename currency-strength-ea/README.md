@@ -100,9 +100,12 @@ pytest tests/ -v
 
 ## Dashboard ao vivo para scalping (`scripts/live_dashboard.py`)
 
-Painel pessoal, local, atualizado a cada ~2 s, para scalps curtos em **ouro, prata, Brent, BTC, ETH e
-os 6 pares principais (EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF)**. Não dá sinal de
-compra/venda: nada nele foi validado como edge (ver veredicto da Fase 4). Mostra o estado do
+Painel pessoal, local, atualizado a cada ~2 s, para scalps curtos em **ouro, prata, Brent, BTC, ETH,
+EURUSD, GBPUSD, USDJPY e os índices USTEC, US500 e US30**, com o **DXY** (índice do dólar) como
+termômetro. AUDUSD, USDCAD e USDCHF saíram da lista padrão (spread alto para scalp na conta
+Standard); continuam disponíveis com `--assets`. Não dá ordem de compra/venda: a coluna "Viés"
+resume o que as outras colunas mostram, cada uma pesada pelo quanto acertou no histórico recente
+do próprio ativo, e nada disso foi validado como edge (ver veredicto da Fase 4). Mostra o estado do
 mercado, o estado da sua conta no dia e registra o snapshot quando você entra num trade, para medir
 depois o que funciona.
 
@@ -204,7 +207,7 @@ e valor do pip para US$ com o preço atual. Assume conta em USD.
 
 | Bloco | O que mostra | De onde vem |
 |---|---|---|
-| Relógios e sessões | Local, UTC, Tóquio, Londres, NY; sessões de Tóquio, Londres e NY; pausa diária da CME e rollover FX (17h NY) | `src/live_clock.py`, horário de verão de EUA e Reino Unido |
+| Relógios e sessões | Local, UTC, Xangai, Tóquio, Londres, NY; sessões Forex (24 h, domingo 17h a sexta 17h de NY), China (Xangai/Hong Kong), Tóquio, Londres e NY; pausa diária da CME e rollover FX (17h NY). Em cada sessão, a **faixa de maior volatilidade** (amarela na linha do tempo): as horas em que os ativos daquele mercado mais se movem, medidas no "movimento típico por hora" (~30 dias de M5), com quantas vezes o normal | `src/live_clock.py`, horário de verão de EUA e Reino Unido |
 | Próximos eventos | Tóquio e fix de Tóquio, Frankfurt, Londres, dados EUA/Canadá 08:30 e 10:00, vencimento de opções FX (NY cut), fix WM 16h Londres, COMEX, fixings LBMA de ouro e prata, EIA/API, FOMC, settlement do Brent, funding cripto; filtrados pelos ativos da lista | `src/live_clock.py` |
 | Δ dia / Δ 24h | variação desde a abertura do dia do próprio ativo (18h NY para metais e petróleo, 17h NY para moedas, 00h UTC para cripto) e nas últimas 24h | M1 |
 | Exaustão | percentil do \|Δ24h\| no histórico do ativo e z-score | H1 |
@@ -221,7 +224,9 @@ e valor do pip para US$ com o preço atual. Assume conta em USD.
 | Reação típica a notícias | para cada tipo de notícia × ativo: quantas vezes a hora seguinte mexe em relação ao normal do horário, quanto anda em 15 min (ATR), se o 1º candle de 5 min continua ou devolve, e o **stop que aguenta a reação** (quanto o preço anda contra quem entrou nos 15 min, mediana, e em quantos % das vezes um stop de 1, 2 ou 3 ATR é tocado). Notícias antigas ganham essa medida baixando só o M5 da hora de cada uma (OKX: ouro, BTC, ETH) | `src/news_study.py` |
 | Valor divulgado e direção | a agenda pública não traz o valor que saiu: você digita em "Valores divulgados" (ex. 0.4%, 180K). O painel compara com a projeção (acima / em linha / abaixo) e estuda o que cada ativo fez nos 15 min seguintes: "CPI acima da projeção → XAUUSD caiu 4 de 5". Aparece na agenda antes da próxima notícia igual e nos alertas logo depois que você lança | `src/surprise_study.py` |
 | Validação ao vivo | a cada candle de 5 min anota o veredito da coluna de acerto (para os três tamanhos de stop) e confere depois do prazo se o trade 1:1 deu certo: mostra o acerto real de "favorável", "inconclusivo" e "desfavorável" | `src/forward_check.py` |
-| Alertas | cor pelo sentido: verde = alta ou a favor, vermelho = baixa ou risco, amarelo = atenção; limite diário, HMR (Exness), janelas de notícia, volume, exaustão, virada de polaridade, nível próximo, custo, fluxo, derivativos cripto, acerto histórico favorável, dia muito esticado | `src/live_metrics.py` |
+| Viés (por célula e resumo) | cada célula da tabela ganha uma marca: azul = ajuda a compra, vermelho = ajuda a venda, âmbar = cuidado (nível no caminho do alvo, esticado, custo), vermelho forte = não operar, sem marca = não ajuda agora. O sentido e o peso vêm do histórico: para cada ativo e tamanho de stop, o painel mede nos ~30 dias de M5 quantas vezes seguir aquele sinal deu certo num trade 1:1 (recalcula a cada 15 min). Seguir acertou mais de 50%: a cor segue o sinal; menos (o preço costuma voltar): a cor vai contra; perto de 50%: sem cor. A coluna "Viés" soma os votos, mais o empurrão do DXY: COMPRA/VENDA cheio, leve, neutro, ou apagado com o motivo de não operar (notícia, custo, nenhum lado paga o spread). A tabela "Quanto seguir cada sinal das colunas acertou" nos Estudos mostra os números | `src/column_bias.py` |
+| Dólar (DXY) | o DXY é calculado em tempo real pela fórmula da ICE com os 6 pares à vista (o da Yahoo chega com ~10 min de atraso; conferido: ~2 bps do oficial). O quadro diz se o dólar está FORTE, FRACO ou NEUTRO hoje (quanto andou ÷ dia típico, confirmação pelo VWAP e pelos 15 min) e, para cada ativo: a ligação medida (correlação e beta dos retornos de 15 min em 10 dias), o efeito esperado hoje contra o que ele fez (segue / contra = força própria / descolado) e por que costuma reagir | `src/dxy_study.py` |
+| Alertas | faixa horizontal abaixo da tabela. Cor pelo sentido: verde = alta ou a favor, vermelho = baixa ou risco, amarelo = atenção. Viés forte de um ativo (com as colunas que sustentam), **viés que virou** (aviso para proteger ou sair, por 10 min), dólar forte/fraco e quem ele pressiona, início da faixa mais volátil de cada mercado, limite diário, HMR (Exness), janelas de notícia, custo, lotes grandes, derivativos cripto. Volume, exaustão, VWAP e nível próximo não geram alerta sozinhos: aparecem com cor na tabela e entram no viés | `src/live_metrics.py` |
 | Detalhe do ativo | sparkline com níveis, CVD de BTC/ETH, perfil horário, derivativos, calculadora de lote em pontos, diário | — |
 
 **Alertas.** São refeitos a cada atualização: só aparece o que vale agora. Cada um mostra desde
@@ -237,6 +242,13 @@ entre os dias 1 e 7 vira "provável payroll"). A partir daí, cada CPI, payroll,
 painel aberto entra com a agenda oficial e medição em M5. O ForexFactory não informa o valor
 divulgado, então o estudo mede o tamanho e o comportamento da reação, não a direção pela surpresa.
 `--no-calendar` desliga tudo isso.
+
+**O que o histórico mostrou sobre as colunas** (30 dias, 10 ativos, trade 1:1): nenhuma coluna
+sozinha passou de ~2 pontos acima de 50%. Os efeitos mais estáveis: cruzamento recente do VWAP
+costuma falhar (47,6%), seguir um pico de 5 min perde (47%), movimento de 15 min sem volume volta
+(47,5%), dia de tendência continua (51%; nos índices com stop 2×, 55–65%) e, nas moedas, seguir a
+tendência intradiária perde (47–48%). Por isso o viés é calibrado por ativo e encolhido para 50%
+quando a amostra é pequena; espere ver muito "neutro".
 
 **Acerto histórico não é previsão.** Os casos vizinhos se sobrepõem (o estudo conta casos
 independentes, não candles), são poucos dias, e o "favorável" muitas vezes só reflete a tendência

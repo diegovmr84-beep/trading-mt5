@@ -79,8 +79,8 @@ def test_alertas_tem_tom_e_alerta_de_estudo():
                                      "n_eff": 80, "condition": "acima do VWAP"}}]
     al = lm.build_alerts(rows, {"fx_closed": False, "rollover": False, "events": []})
     tones = {a["kind"]: a["tone"] for a in al}
-    assert tones["study"] == "positive" and tones["strength"] == "positive"
-    assert tones["polarity"] == "negative" and tones["flow"] == "positive"
+    # sem viés forte, o acerto favorável aparece sozinho, avisando que as outras colunas não confirmam
+    assert tones["study"] == "positive" and "não confirmam" in next(a["text"] for a in al if a["kind"] == "study")
     assert all(a["tone"] in ("positive", "negative", "neutral") for a in al)
 
 

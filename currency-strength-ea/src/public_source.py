@@ -52,13 +52,21 @@ FEEDS: dict[str, tuple[str, str]] = {
     "AUDUSD": ("yahoo", "AUDUSD=X"),
     "USDCAD": ("yahoo", "CAD=X"),
     "USDCHF": ("yahoo", "CHF=X"),
+    "USDSEK": ("yahoo", "SEK=X"),
     "UKOIL": ("yahoo", "BZ=F"),
     # índices: Nasdaq 100 e S&P 500 pelos perpétuos dos ETFs QQQ e SPY na OKX (tempo real,
     # negócios reais), na escala do índice; Dow pelo futuro mini da CME na Yahoo
     "USTEC": ("okx", "QQQ-USDT-SWAP"),
     "US500": ("okx", "SPY-USDT-SWAP"),
     "US30": ("yahoo", "YM=F"),
+    # índice do dólar calculado aqui, em tempo real, pela fórmula oficial da ICE com os 6 pares à
+    # vista (o DX-Y.NYB da Yahoo chega com ~10 min de atraso). Conferido: ~2 bps do oficial.
+    "DXY": ("synth", "DXY"),
 }
+
+# DXY = 50,14348112 × EURUSD^−0,576 × USDJPY^0,136 × GBPUSD^−0,119 × USDCAD^0,091 × USDSEK^0,042 × USDCHF^0,036
+DXY_CONST = 50.14348112
+DXY_PARTS = {"EURUSD": -0.576, "USDJPY": 0.136, "GBPUSD": -0.119, "USDCAD": 0.091, "USDSEK": 0.042, "USDCHF": 0.036}
 
 INDEX_KEYS = ("USTEC", "US500", "US30")
 # índice = ETF × razão. A razão (≈ 41 e ≈ 10) muda devagar (dividendos, taxa do ETF): é
@@ -67,7 +75,7 @@ SCALE_REF = {"USTEC": ("^NDX", "QQQ", 41.07), "US500": ("^GSPC", "SPY", 10.01)}
 SCALE_REFRESH_S = 6 * 3600
 # histórico longo (2 anos de H1) para o estudo de notícias: futuros da CME na Yahoo
 # (os perpétuos dos ETFs na OKX são de 2026). Atraso não importa para histórico.
-LONG_FEED = {"USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F"}
+LONG_FEED = {"USTEC": "NQ=F", "US500": "ES=F", "US30": "YM=F", "DXY": "DX-Y.NYB"}
 # futuros pela Yahoo chegam com ~10 min de atraso (medido: CME e ICE). O painel mostra
 # "atraso" em vez de "parada" e só avisa quando passa disso.
 FEED_DELAY_S = {"US30": 600, "UKOIL": 600}
@@ -91,17 +99,54 @@ SPEC: dict[str, tuple[int, float, float]] = {
     "USTEC": (2, 1.0, 1.5),
     "US500": (2, 1.0, 0.5),
     "US30": (2, 1.0, 2.5),
+    "USDSEK": (5, 100000.0, 0.0020),
+    "DXY": (3, 1000.0, 0.020),
 }
 
 SOURCE_NOTE = {
     "okx": "OKX perpétuo (negócios reais, 24/7)",
     "yahoo": "Yahoo Finance",
+    "synth": "calculado",
 }
 INDEX_NOTE = {
     "USTEC": "≈ perpétuo do QQQ na OKX × razão Nasdaq 100 / QQQ (tempo real; o nível pode diferir alguns pontos da Exness)",
     "US500": "≈ perpétuo do SPY na OKX × razão S&P 500 / SPY (tempo real; o nível pode diferir alguns pontos da Exness)",
     "US30": "futuro mini Dow (YM) da CME via Yahoo: preço do futuro e cotação ATRASADA",
+    "DXY": "calculado em tempo real pela fórmula da ICE com 6 pares à vista (Yahoo); termômetro do dólar, referência",
 }
+
+
+def dxy_from(parts: dict[str, float]) -> float | None:
+    if any(parts.get(k) is None or parts[k] <= 0 for k in DXY_PARTS):
+        return None
+    v = DXY_CONST
+    for k, w in DXY_PARTS.items():
+        v *= parts[k] ** w
+    return float(v)
+
+
+def dxy_candles(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Candles do DXY a partir dos candles dos 6 pares (só onde todos têm candle). A máxima do
+    DXY usa a mínima dos pares cotados contra o dólar (EUR, GBP) e a máxima dos demais."""
+    if any(frames.get(k) is None or frames[k].empty for k in DXY_PARTS):
+        return _empty_candles()
+    idx = None
+    for k in DXY_PARTS:
+        idx = frames[k].index if idx is None else idx.intersection(frames[k].index)
+    if idx is None or len(idx) == 0:
+        return _empty_candles()
+    out = {}
+    for col in ("open", "close", "high", "low"):
+        v = pd.Series(DXY_CONST, index=idx)
+        for k, w in DXY_PARTS.items():
+            src_col = col if col in ("open", "close") else (("low" if col == "high" else "high") if w < 0 else col)
+            v = v * frames[k].loc[idx, src_col].astype(float) ** w
+        out[col] = v
+    df = pd.DataFrame(out)
+    df["high"] = df[["high", "open", "close"]].max(axis=1)
+    df["low"] = df[["low", "open", "close"]].min(axis=1)
+    df["tick_volume"] = 0.0
+    return df[CANDLE_COLS]
 
 
 def cme_open(index: pd.DatetimeIndex) -> np.ndarray:
@@ -207,6 +252,7 @@ class PublicSource:
         self.last: dict[str, dict] = {}                 # ativo -> último tick
         self.tick_buf: dict[str, deque] = {}
         self.keys: list[str] = []
+        self.aux: list[str] = []
         self.errors: deque = deque(maxlen=20)
         self.calls: deque = deque(maxlen=2000)
         self._stop = threading.Event()
@@ -309,6 +355,8 @@ class PublicSource:
     def resolve(self, keys: list[str], suffix: str = "") -> dict[str, str | None]:
         out = {k: (k if k in FEEDS else None) for k in keys}
         self.keys = [k for k, v in out.items() if v]
+        # pares que só entram no cálculo do DXY: baixados e atualizados, mas fora da tabela
+        self.aux = [k for k in DXY_PARTS if k not in self.keys] if "DXY" in self.keys else []
         if self._thread is None and self.keys:
             self._thread = threading.Thread(target=self._run, daemon=True, name="public-ticks")
             self._thread.start()
@@ -319,7 +367,7 @@ class PublicSource:
     def _preload(self) -> None:
         """Carrega o histórico em segundo plano: a tela abre na hora e cada ativo
         aparece quando o seu histórico chega (OKX primeiro, é mais rápida)."""
-        order = sorted(self.keys, key=lambda k: FEEDS[k][0] != "okx")
+        order = sorted([k for k in self.keys if FEEDS[k][0] != "synth"] + self.aux, key=lambda k: FEEDS[k][0] != "okx")
         for tf in ("M1", "M5", "H1"):
             for k in order:
                 if self._stop.is_set():
@@ -337,6 +385,8 @@ class PublicSource:
             time.sleep(1.0)
 
     def loading(self, symbol: str) -> bool:
+        if FEEDS.get(symbol, ("",))[0] == "synth":
+            return any((k, "M1") not in self.cache for k in DXY_PARTS)
         return (symbol, "M1") not in self.cache
 
     def detect_offset(self, symbols) -> None:
@@ -420,6 +470,8 @@ class PublicSource:
         if symbol in LONG_FEED:
             res = self._yahoo(LONG_FEED[symbol], {"interval": "60m", "range": "2y" if days > 365 else "1y"})
             return _yahoo_to_df(res, "1h")
+        if prov == "synth":
+            return _empty_candles()
         if prov == "okx":
             return self._okx_history(sym, "H1", days * 24)
         res = self._yahoo(sym, {"interval": "60m", "range": "2y" if days > 365 else "1y"})
@@ -438,15 +490,30 @@ class PublicSource:
 
     @staticmethod
     def _refresh(symbol: str, tf: str) -> float:
-        return (YAHOO_REFRESH_S if FEEDS[symbol][0] == "yahoo" else REFRESH_S)[tf]
+        return (REFRESH_S if FEEDS[symbol][0] == "okx" else YAHOO_REFRESH_S)[tf]
 
     def rates(self, symbol: str, tf: str) -> pd.DataFrame:
         key = (symbol, tf)
+        if FEEDS.get(symbol, ("",))[0] == "synth":
+            return self._synth_rates(symbol, tf)
         with self.lock:
             cached = self.cache.get(key)
         if cached is None:
             return _empty_candles()  # carga e atualização rodam em segundo plano (_preload)
         return self._with_live_bar(symbol, tf, cached)
+
+    def _synth_rates(self, symbol: str, tf: str) -> pd.DataFrame:
+        with self.lock:
+            frames = {k: self.cache.get((k, tf)) for k in DXY_PARTS}
+            stamp = tuple(self.fetched_at.get((k, tf), 0) for k in DXY_PARTS)
+            memo = self.cache.get((symbol, tf, "memo"))
+        if memo is not None and memo[0] == stamp:
+            df = memo[1]
+        else:
+            df = dxy_candles(frames).iloc[-BARS[tf]:]
+            with self.lock:
+                self.cache[(symbol, tf, "memo")] = (stamp, df)
+        return self._with_live_bar(symbol, tf, df)
 
     def _with_live_bar(self, symbol: str, tf: str, df: pd.DataFrame) -> pd.DataFrame:
         """Completa o M1 com os ticks recebidos depois do último candle baixado:
@@ -493,6 +560,17 @@ class PublicSource:
         key = next((k for k, (p, s) in FEEDS.items() if p == "yahoo" and s == sym), None)
         if key and price and t:
             self._set_tick(key, float(price), datetime.fromtimestamp(int(t), UTC))
+            if key in DXY_PARTS and "DXY" in self.keys:
+                self._update_dxy()
+
+    def _update_dxy(self) -> None:
+        with self.lock:
+            last = {k: self.last.get(k) for k in DXY_PARTS}
+        if any(v is None for v in last.values()):
+            return
+        val = dxy_from({k: (v["bid"] + v["ask"]) / 2 for k, v in last.items()})
+        if val is not None:
+            self._set_tick("DXY", val, max(v["time_utc"] for v in last.values()))
 
     def _poll_okx(self) -> None:
         insts = {FEEDS[k][1]: k for k in self.keys if FEEDS[k][0] == "okx"}
@@ -514,7 +592,7 @@ class PublicSource:
         self._yahoo_tick(sym, res)
 
     def _run(self) -> None:
-        ysyms = [FEEDS[k][1] for k in self.keys if FEEDS[k][0] == "yahoo"]
+        ysyms = [FEEDS[k][1] for k in self.keys + self.aux if FEEDS[k][0] == "yahoo"]
         i, next_okx = 0, 0.0
         while not self._stop.is_set():
             t0 = time.monotonic()
@@ -553,7 +631,7 @@ class PublicSource:
 
     def ticks(self, symbol: str) -> pd.DataFrame:
         # Yahoo não tem tick a tick (uma cotação a cada ~20 s): fluxo "proxy" seria ruído.
-        if FEEDS.get(symbol, ("",))[0] == "yahoo":
+        if FEEDS.get(symbol, ("",))[0] in ("yahoo", "synth"):
             return _empty_ticks()
         with self.lock:
             rows = list(self.tick_buf.get(symbol, ()))

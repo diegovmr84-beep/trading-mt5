@@ -26,7 +26,7 @@ IMPORTANTE sobre volume e fluxo:
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -467,9 +467,11 @@ DEFAULT_THRESHOLDS = {
 
 def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account: dict | None = None,
                  hmr: list[dict] | None = None, now: datetime | None = None, news: list[dict] | None = None,
-                 stop_k: int = 1) -> list[dict]:
-    """Converte o estado em frases curtas. São avisos de contexto e de
-    disciplina, não sinais de compra/venda: nada aqui foi validado como edge."""
+                 stop_k: int = 1, dxy: dict | None = None, flips: list | None = None) -> list[dict]:
+    """Converte o estado em frases curtas e acionáveis: conta, notícia, horário, viés de cada
+    ativo (o voto das colunas, calibrado no histórico do ativo), viés que virou (hora de
+    rever a saída), dólar (DXY) e custo. O que cada coluna já mostra com cor (nível perto,
+    cruzou o VWAP, volume, exaustão) não vira alerta sozinho: entra no viés."""
     th = {**DEFAULT_THRESHOLDS, **(th or {})}
     alerts: list[dict] = []
 
@@ -543,6 +545,46 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
         elif -5 <= m < 0:
             add("warning", None, f"{e['label']} há {-m} min ({quem}) — {e['note']}.", "clock")
 
+    for key, b in (clock.get("bands") or {}).items():
+        lab = next((x["label"] for x in clock.get("sessions", []) if x["key"] == key), key)
+        m = b.get("minutes_to_start")
+        if m is None:
+            continue
+        ends = datetime.strptime(b["band_utc"][1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if now is not None else None
+        quem = ", ".join(b["assets"][:5])
+        if 0 < m <= 10:
+            add("warning", None, f"Em {m} min começa a faixa mais volátil de {lab} ({b['ratio']:.1f}× o movimento normal, medido em {quem}): "
+                "boa hora para scalp, com spread normal.", "clock", "positive")
+        elif b.get("active") and -10 <= m <= 0 and ends is not None:
+            add("info", None, f"Faixa mais volátil de {lab} em andamento até {ends:%H:%M} UTC ({b['ratio']:.1f}× o normal em {quem}).", "clock", "positive")
+
+    for key, fl in flips or []:
+        mins = (now - fl["at"]).total_seconds() / 60 if now is not None else 0
+        de = fl["from"].upper()
+        para = fl["to"] if fl["to"] != "neutro" else "neutro"
+        lado = "comprado" if "compra" in fl["from"] else "vendido"
+        txt = (f"viés virou de {de} para {para}" + (f" há {mins:.0f} min" if mins >= 1 else "") +
+               (f" (preço {fl['price']:.5g})" if fl.get("price") else "") +
+               f". Se está {lado}, hora de proteger ou sair: os sinais que sustentavam a entrada perderam força.")
+        add("serious", fl["symbol"], txt, "bias", "negative" if "compra" in fl["from"] else "positive")
+
+    if dxy and dxy.get("state"):
+        st = dxy["state"]
+        if st["dir"] and st["confirm"] >= 1:
+            ups = [a["key"] for a in dxy["assets"] if a["push"] == 1 and abs(a["r"] or 0) >= 0.5]
+            dns = [a["key"] for a in dxy["assets"] if a["push"] == -1 and abs(a["r"] or 0) >= 0.5]
+            txt = f"Dólar {st['word']} ({st['text']})."
+            if dns:
+                txt += f" Pressão de venda: {', '.join(dns)}."
+            if ups:
+                txt += f" Pressão de compra: {', '.join(ups)}."
+            if not (ups or dns):
+                txt += " Nenhum ativo do painel com ligação forte ao dólar nos últimos 10 dias."
+            add("warning", None, txt, "dxy", "neutral")
+        if st.get("turning"):
+            add("warning", None, f"DXY pode estar virando: voltou para o outro lado do VWAP e os 15 min vão contra o dia ({st['text']}). "
+                "O empurrão do dólar perde força.", "dxy")
+
     if hmr and now is not None:
         for p in hmr:
             win = hmr_window(p, now)
@@ -556,55 +598,46 @@ def build_alerts(rows: list[dict], clock: dict, th: dict | None = None, account:
                 add("serious", None, f"HMR começa em {int((start - now).total_seconds() // 60)} min ({start:%H:%M} UTC): {insts}. Notícia forte agendada.", "news")
 
     costly: list[tuple] = []
+    cme_pause = any(x.get("key") == "cme_break" and x.get("state") == "open" for x in clock.get("sessions", []))
     for r in rows:
         s = r["symbol"]
         age = r.get("quote_age_s")
         if age is not None and age - (r.get("feed_delay_s") or 0) >= th["stale_quote_s"]:
-            add("serious", s, f"cotação parada há {age/60:.0f} min (mercado fechado ou sem feed).", "clock")
+            # mercado fechado de propósito (pausa da CME, fim de semana): o aviso de horário já diz isso
+            closed = (clock.get("fx_closed") and r.get("asset_class") != "cripto") or (
+                cme_pause and r.get("asset_class") in ("índice", "metal", "energia"))
+            if not closed:
+                add("serious", s, f"cotação parada há {age/60:.0f} min (sem feed ou mercado fechado).", "clock")
             continue
-        rv = r.get("rvol")
-        if rv is not None and rv >= th["rvol_high"]:
-            fonte = "volume financeiro" if r.get("rvol_kind") == "real" else "tick volume"
-            add("warning", s, f"volume {rv:.1f}× o normal para este horário ({fonte}, 15 min).", "volume")
-        elif rv is not None and rv <= th["rvol_low"]:
-            add("info", s, f"volume só {rv:.1f}× o normal para o horário — mercado parado.", "volume")
-        ex, ch = r.get("exhaustion_pct"), r.get("change_24h")
-        if ex is not None and ex >= th["exhaustion_pct"] and ch is not None:
-            dir_ = "alta" if ch > 0 else "baixa"
-            add("warning", s, f"{dir_} de {ch:+.2f}% em 24h: maior que {ex:.0f}% dos dias do histórico (movimento esticado).", "exhaustion",
-                "positive" if ch > 0 else "negative")
-        fm, side = r.get("vwap_flip_min"), r.get("vwap_side")
-        if fm is not None and fm <= th["flip_recent_min"] and side:
-            lado = "acima" if side > 0 else "abaixo"
-            add("info", s, f"cruzou para {lado} do VWAP do dia há {fm:.0f} min (mudança de polaridade).", "polarity",
-                "positive" if side > 0 else "negative")
-        for side_key, word in (("level_above", "acima"), ("level_below", "abaixo")):
-            lvl = r.get(side_key)
-            if lvl and lvl.get("dist_atr") is not None and lvl["dist_atr"] <= th["level_near_atr"]:
-                add("info", s, f"{lvl['name']} logo {word} ({lvl['dist_atr']:.1f} ATR M5 de distância).", "level")
-        sa = r.get("spread_stop", r.get("spread_atr"))
+        b = r.get("bias") or {}
+        sa = None if r.get("key") == "DXY" else r.get("spread_stop", r.get("spread_atr"))   # DXY: referência, não negociado
         if sa is not None and sa >= th["spread_atr_high"]:
             costly.append((r.get("key") or s, s, sa))
-        imb, n = r.get("flow_imbalance"), r.get("flow_n") or 0
-        if imb is not None and abs(imb) >= th["flow_imbalance"] and n >= th["flow_min_n"]:
-            lado = "comprador" if imb > 0 else "vendedor"
-            tipo = f"agressão real, {r.get('flow_source')}" if r.get("flow_mode") == "real" else "proxy de ticks"
-            add("info", s, f"fluxo {lado} {abs(imb)*100:.0f}% nos últimos 5 min ({tipo}).", "flow",
-                "positive" if imb > 0 else "negative")
+        if b.get("strong") and r.get("key") != "DXY":
+            d = b["dir"]
+            nomes = {"change_day": "dia de tendência", "exhaustion_pct": "exaustão", "vwap_flip_min": "VWAP", "rvol": "volume",
+                     "flow_imbalance": "fluxo", "move_5m_atr": "pico de 5 min", "hit": "acerto histórico"}
+            pro = sorted([(v["w"], nomes.get(c, c)) for c, v in b["cols"].items() if v["dir"] == d], reverse=True)
+            if b.get("dxy") and b["dxy"]["dir"] == d:
+                pro.append((b["dxy"]["w"], "DXY"))
+            lado = "COMPRA" if d > 0 else "VENDA"
+            base = f"viés de {lado}: {b['n_for']} a favor, {b['n_against']} contra ({', '.join(n for _, n in pro[:4])})"
+            if b.get("nogo"):
+                add("warning", s, base + f", mas NÃO opere agora: {b['nogo']}.", "bias")
+            else:
+                cst = f" Spread = {sa * 100:.0f}% do stop." if sa is not None else ""
+                add("serious", s, base + "." + cst + " Confira o nível no caminho do alvo antes de entrar.", "bias",
+                    "positive" if d > 0 else "negative")
+        hit = r.get("hit") or {}
+        if hit.get("verdict") == "favorável" and not b.get("strong"):
+            add("warning", s, f"histórico favorece {hit['side'].upper()}: {hit['p']*100:.0f}% de acerto 1:1 (stop {hit.get('k', 1)}× ATR) em situação igual "
+                f"({hit['condition']}; precisa {hit['need']*100:.0f}%, amostra ≈{hit['n_eff']:.0f}), mas as outras colunas não confirmam.",
+                "study", "positive" if hit["side"] == "compra" else "negative")
         bb, bs = r.get("big_buy"), r.get("big_sell")
         if bb is not None and bs is not None and (bb + bs) >= 3 and abs(bb - bs) >= 3:
             lado = "compra" if bb > bs else "venda"
             add("warning", s, f"lotes grandes concentrados na {lado}: {bb} compra × {bs} venda (5 min).", "flow",
                 "positive" if bb > bs else "negative")
-        hit = r.get("hit") or {}
-        if hit.get("verdict") == "favorável":
-            add("serious", s, f"histórico favorece {hit['side'].upper()}: {hit['p']*100:.0f}% de acerto 1:1 (stop {hit.get('k', 1)}× ATR) em situação igual "
-                f"({hit['condition']}; precisa {hit['need']*100:.0f}%, amostra ≈{hit['n_eff']:.0f}). Pode ser só a tendência do mês.",
-                "study", "positive")
-        mx = r.get("move_x")
-        if mx is not None and abs(mx) >= 1.0:
-            add("warning", s, f"já andou {abs(mx):.1f}× a amplitude típica de um dia ({'alta' if mx > 0 else 'baixa'}) desde a abertura.",
-                "strength", "positive" if mx > 0 else "negative")
         d = r.get("derivatives") or {}
         fr = d.get("funding_rate")
         if fr is not None and abs(fr) >= th["funding_extreme"]:
