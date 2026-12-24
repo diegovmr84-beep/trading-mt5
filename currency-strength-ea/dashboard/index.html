@@ -195,6 +195,14 @@ td.b-w1 { background-blend-mode: normal; } td.b-buy.b-w1 { background: rgba(51,1
 .bias.lbuy { color: var(--up); border-color: rgba(51,140,237,.6); } .bias.lsell { color: var(--down); border-color: rgba(235,98,99,.6); }
 .bias.neu { color: var(--text-secondary); border-color: var(--border); font-weight: 600; }
 .bias.nogo { opacity: .45; } .nogo-txt { color: #d3a6ff; }
+.focusbtn { margin-left: 10px; vertical-align: middle; background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 2px 9px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+.focusbtn[aria-pressed="true"] { background: #1d2533; color: var(--text-primary); font-weight: 700; box-shadow: inset 0 -2px 0 var(--focus); }
+#tbl.focus td, #tbl.focus th { padding-top: 9px; padding-bottom: 9px; } #tbl.focus .sym { font-size: 15px; } #tbl.focus .bias { font-size: 13px; padding: 3px 9px; }
+#tbl th[data-k="why"] { text-align: left; } td.whycell { text-align: left; white-space: normal; min-width: 340px; }
+.chip { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; margin: 0 4px 2px 0; border-radius: 4px; border: 1px solid var(--border); white-space: nowrap; }
+.chip.up { color: var(--up); border-color: rgba(51,140,237,.55); background: rgba(51,140,237,.10); } .chip.down { color: var(--down); border-color: rgba(235,98,99,.55); background: rgba(235,98,99,.10); }
+.chip.warn { color: var(--warning); border-color: rgba(251,179,21,.5); } .chip.bad { color: #d3a6ff; border-color: var(--nogo); background: rgba(184,107,255,.10); }
+.why1 { display: block; font-size: 11px; color: var(--text-secondary); margin-top: 1px; }
 .legend { font-size: 11px; color: var(--text-secondary); display: flex; gap: 12px; flex-wrap: wrap; margin: -2px 0 6px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
 .dxy-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr); gap: 16px; }
@@ -241,7 +249,7 @@ td.b-w1 { background-blend-mode: normal; } td.b-buy.b-w1 { background: rgba(51,1
   </section>
 
   <section class="card">
-    <h2>Ativos <span class="kgrp-lab" title="Tamanho do stop (= alvo) do trade 1:1, em ATRs do M5. Muda o acerto histórico, o acerto mínimo para pagar o spread, o peso do custo, os alertas e o stop padrão da calculadora. Stop maior: custo pesa menos, mas o trade demora mais (1×: até 1 h, 2×: até 3 h, 3×: até 6 h).">Stop:</span><span class="kgrp" id="kgrp"><button data-k="1">1× ATR</button><button data-k="2">2×</button><button data-k="3">3×</button></span><span class="right tiny muted">clique numa linha para detalhar · clique no cabeçalho para ordenar</span></h2>
+    <h2>Ativos <span class="kgrp-lab" title="Tamanho do stop (= alvo) do trade 1:1, em ATRs do M5. Muda o acerto histórico, o acerto mínimo para pagar o spread, o peso do custo, os alertas e o stop padrão da calculadora. Stop maior: custo pesa menos, mas o trade demora mais (1×: até 1 h, 2×: até 3 h, 3×: até 6 h).">Stop:</span><span class="kgrp" id="kgrp"><button data-k="1">1× ATR</button><button data-k="2">2×</button><button data-k="3">3×</button></span><button id="focusBtn" class="focusbtn" title="Modo foco: só o que decide o trade (viés, motivo, stop e custo), com os melhores momentos no topo. As outras colunas continuam no detalhe ao clicar na linha.">◉ Modo foco</button><span class="right tiny muted">clique numa linha para detalhar · clique no cabeçalho para ordenar</span></h2>
     <div class="legend" title="O sentido e o peso de cada cor vêm do histórico do próprio ativo (~30 dias de M5, recalibrado a cada 15 min): se seguir aquele sinal acertou mais de 50% num trade 1:1, a cor segue o sinal; se o preço costumava voltar, a cor vai contra; perto de 50%, fica sem cor."><span><i style="background:var(--up)"></i>ajuda a COMPRA</span><span><i style="background:var(--down)"></i>ajuda a VENDA</span><span><i style="background:var(--warning)"></i>cuidado (nível no caminho, esticado, custo)</span><span><i style="background:repeating-linear-gradient(135deg,var(--nogo) 0 3px,transparent 3px 5px);outline:1px solid var(--nogo)"></i>não operar (roxo listrado)</span><span><i style="background:var(--border)"></i>sem cor = não ajuda agora</span><span class="muted">· cada cor foi medida no histórico do ativo: passe o mouse na célula para ver quanto acertou</span></div>
     <div class="table-wrap">
       <table id="tbl">
@@ -250,6 +258,7 @@ td.b-w1 { background-blend-mode: normal; } td.b-buy.b-w1 { background: rgba(51,1
           <th data-k="bias" title="Soma dos votos das colunas (cada uma pesada pelo quanto acertou no histórico do ativo) e do empurrão do dólar (DXY). COMPRA/VENDA cheio = votos fortes e quase nenhum contra; contorno = leve; neutro = colunas se anulam ou não ajudam. 'Não operar' (apagado) = notícia forte, custo alto ou nenhum lado paga o spread. Não é ordem: é o resumo do que a tabela mostra.">Viés</th>
           <th data-k="price" title="Preço médio (bid+ask)/2">Preço</th>
           <th data-k="change_day" title="Variação desde a abertura do dia do ativo (metais/petróleo/índices: 18h de NY; moedas: 17h de NY; JP225: 17h de Tóquio; cripto: 0h UTC). Abaixo: últimas 24h corridas.">Δ dia</th>
+          <th data-k="why" title="Por que o viés está assim: as colunas que mais pesam (azul = a favor da compra, vermelho = a favor da venda, amarelo = cuidado, roxo = não operar), a favor do viés primeiro e da mais forte para a mais fraca. Passe o mouse em cada etiqueta para ver o detalhe.">Por quê</th>
           <th data-k="exhaustion_pct" title="Percentil do |Δ24h| atual no histórico do próprio ativo (~5 meses de H1). 90+ = movimento raro, esticado. Descritivo: não prevê reversão.">Exaustão 24h</th>
           <th data-k="vwap_flip_min" title="Lado do preço frente ao VWAP do dia e há quanto tempo está desse lado">VWAP</th>
           <th data-k="near_atr" title="Nível-chave mais próximo acima (↑) e abaixo (↓), com a distância em ATR do M5. PDH/PDL/PDC = máx/mín/fech. do dia anterior; ONH/ONL = overnight; ORH/ORL = faixa dos 15 min iniciais do pregão principal.">Níveis próximos</th>
@@ -475,6 +484,7 @@ function cell(r, k) {
   const d = r.digits ?? 2;
   switch (k) {
     case "bias": return biasCell(r);
+    case "why": return whyCell(r);
     case "key": if (r.news) { const m = r.news.minutes_from_now; return `<span class="sym">${esc(r.key)}</span><span class="sub newsline" title="${esc(r.news.label)}">${m >= 0 ? `▲ ${esc(r.news.short)} em ${fmtMin(m)}` : `▲ ${esc(r.news.short)} há ${-m} min`}</span>`; }
       if (r.key === "DXY") return `<span class="sym">DXY</span><span class="sub" title="Índice do dólar calculado em tempo real (fórmula da ICE com 6 pares à vista). Não é negociado no painel: serve para ler a força do dólar; veja o quadro do DXY abaixo.">referência do dólar</span>`;
       if (r.market_closed) return `<span class="sym">${esc(r.key)}</span><span class="sub muted" title="A fonte pública só tem o índice à vista, que cota no pregão. O futuro e o CFD da corretora continuam à noite: use o MT5 para eles fora do pregão.">fechado${r.opens_in_min ? " · abre em " + fmtMin(r.opens_in_min) : ""}</span>`;
@@ -508,7 +518,23 @@ function biasCell(r) {
   const sub = b.nogo ? `<span class="sub nogo-txt">✕ ${esc(b.nogo)}</span>` : `<span class="sub">${b.dir ? `${b.n_for} a favor · ${b.n_against} contra` : "colunas não apontam"}</span>`;
   return `<span class="bias ${cls} ${b.nogo ? "nogo" : ""}" title="${esc(tt)}">${txt}</span>${sub}`;
 }
+function whyCell(r) {
+  const b = r.bias; if (!b) return `<span class="muted tiny">—</span>`;
+  const NM = { change_day: "Δ dia", exhaustion_pct: "Exaustão", vwap_flip_min: "VWAP", near_atr: "Nível", rvol: "Volume", flow_imbalance: "Fluxo", move_5m_atr: "Veloc.", spread_atr: "Custo", hit: "Acerto" };
+  const short = (t) => { const x = String(t || "").split(/\.\s|;\s|\.$/)[0].trim(); return x.length > 80 ? x.slice(0, 78) + "…" : x; };
+  const items = Object.entries(b.cols).filter(([, v]) => v.dir).map(([c, v]) => ({ nm: NM[c] || c, dir: v.dir, w: v.w, why: v.why }));
+  if (b.dxy && b.dxy.dir) items.push({ nm: "DXY", dir: b.dxy.dir, w: b.dxy.w, why: b.dxy.why });
+  items.sort((x, y) => ((y.dir === b.dir) - (x.dir === b.dir)) || (y.w - x.w));   // a favor do viés primeiro, mais pesado antes
+  const warns = Object.entries(b.cols).filter(([, v]) => !v.dir && (v.tone === "warn" || v.tone === "bad")).map(([c, v]) => ({ nm: NM[c] || c, tone: v.tone, why: v.why }));
+  const chips = items.slice(0, 4).map((x) => `<span class="chip ${x.dir > 0 ? "up" : "down"}" title="${esc(x.why)}">${x.dir > 0 ? "▲" : "▼"} ${esc(x.nm)}</span>`)
+    .concat(warns.slice(0, 2).map((x) => `<span class="chip ${x.tone}" title="${esc(x.why)}">${x.tone === "bad" ? "✕" : "!"} ${esc(x.nm)}</span>`));
+  const lead = b.nogo ? `<span class="why1 nogo-txt">✕ não operar: ${esc(b.nogo)}</span>`
+    : items.length ? `<span class="why1">${short(items[0].why).toLowerCase().startsWith(items[0].nm.toLowerCase()) ? "" : esc(items[0].nm) + ": "}${esc(short(items[0].why))}</span>`
+    : warns.length ? `<span class="why1">${esc(short(warns[0].why))}</span>` : `<span class="why1">nenhuma coluna aponta um lado agora</span>`;
+  return (chips.join("") || `<span class="muted tiny">sem sinal</span>`) + lead;
+}
 function tdBias(r, k) {
+  if (k === "why") return { cls: "whycell", tt: "" };
   const b = r.bias && r.bias.cols ? r.bias.cols[k] : null;
   if (!b || b.tone === "none") return { cls: "", tt: b ? b.why : "" };
   return { cls: `b-${b.tone}${b.w >= 0.75 ? " b-w1" : ""}`, tt: b.why };
@@ -544,7 +570,24 @@ function hitCell(r) {
   if (h.verdict === "favorável") return `<span class="hit fav" title="${esc(t)}">${arrow} ${pc(h.p)}</span><span class="sub num">precisa ${pc(need)} · +${fmt((h.p - need) * 100, 0)}</span>`;
   return `<span class="hit inc" title="${esc(t)}">${arrow} ${pc(h.p)}</span><span class="sub num">precisa ${need === null ? "—" : pc(need)} · ±${fmt(half * 100, 0)}</span>`;
 }
-const COLS = [...document.querySelectorAll("#tbl th")].map((th) => th.dataset.k);
+const COLS_ALL = [...document.querySelectorAll("#tbl th")].map((th) => th.dataset.k);
+const FOCUS_COLS = ["key", "bias", "price", "change_day", "why", "spread_atr"];
+let focusMode = localStorage.getItem("focus") !== "0";   // padrão: ligado
+let COLS = COLS_ALL;
+function applyFocus() {
+  COLS = focusMode ? FOCUS_COLS : COLS_ALL.filter((k) => k !== "why");
+  document.querySelectorAll("#tbl th").forEach((th) => { th.style.display = COLS.includes(th.dataset.k) ? "" : "none"; });
+  $("#tbl").classList.toggle("focus", focusMode);
+  $("#focusBtn").setAttribute("aria-pressed", focusMode ? "true" : "false");
+  $("#focusBtn").textContent = focusMode ? "◉ Modo foco · ver tudo" : "○ Modo foco";
+}
+$("#focusBtn").addEventListener("click", () => { focusMode = !focusMode; localStorage.setItem("focus", focusMode ? "1" : "0"); applyFocus(); renderTable(); });
+applyFocus();
+// modo foco sem ordem escolhida: quem dá para operar e tem viés mais forte vem primeiro
+function focusRank(r) {
+  if (r.error || !r.bias) return -1000;
+  return (r.bias.nogo ? -100 : 0) + Math.abs(r.bias.score || 0) + (r.bias.strong ? 10 : 0);
+}
 document.querySelectorAll("#tbl th").forEach((th) => th.addEventListener("click", () => {
   const k = th.dataset.k; if (sortKey === k) sortDir *= -1; else { sortKey = k; sortDir = k === "key" || k === "near_atr" ? 1 : -1; }
   document.querySelectorAll("#tbl th").forEach((h) => { h.classList.toggle("sorted", h.dataset.k === sortKey); h.dataset.dir = sortDir > 0 ? "↑" : "↓"; });
@@ -564,6 +607,7 @@ function renderTable() {
   if (!snap) return;
   let rows = snap.rows.slice();
   if (sortKey) rows.sort((a, b) => { const x = sortVal(a, sortKey), y = sortVal(b, sortKey); return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
+  else if (focusMode) rows.sort((a, b) => focusRank(b) - focusRank(a));
   $("#tbl tbody").innerHTML = rows.map((r) => r.error
     ? `<tr data-s="${esc(r.symbol)}"><td><span class="sym">${esc(r.key)}</span></td><td colspan="${COLS.length - 1}" class="lvl-serious" style="text-align:left">${esc(r.error)}</td></tr>`
     : `<tr data-s="${esc(r.symbol)}" class="${r.symbol === selected ? "sel" : ""}">${COLS.map((k) => { const t = tdBias(r, k); return `<td class="${t.cls}"${t.tt ? ` title="${esc(t.tt)}"` : ""}>${cell(r, k)}</td>`; }).join("")}</tr>`).join("");

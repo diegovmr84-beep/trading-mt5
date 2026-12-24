@@ -245,6 +245,13 @@ painel aberto entra com a agenda oficial e medição em M5. O ForexFactory não 
 divulgado, então o estudo mede o tamanho e o comportamento da reação, não a direção pela surpresa.
 `--no-calendar` desliga tudo isso.
 
+**Modo foco (padrão).** O botão "Modo foco" ao lado do seletor de stop deixa só Ativo, Viés, Preço,
+Δ dia, **Por quê** e Stop · spread. "Por quê" mostra as colunas que mais pesam no viés como etiquetas
+(azul = a favor da compra, vermelho = a favor da venda, amarelo = cuidado, roxo = não operar; passe o
+mouse para o detalhe) e, embaixo, o motivo principal em uma linha. Sem ordem escolhida, quem dá para
+operar e tem o viés mais forte sobe para o topo; "não operar" desce. "Ver tudo" volta às 11 colunas;
+a escolha fica guardada no navegador.
+
 **US30, JP225 e HK50 em tempo real (MEXC).** Os três vêm do PREÇO DE ÍNDICE público da MEXC
 (média de fontes externas que a corretora usa nos perpétuos, atualizada a cada 1–2 s), com o volume
 dos negócios do perpétuo. Conferido em 2 dias de candles de 1 min contra os futuros oficiais (YM, NIY
